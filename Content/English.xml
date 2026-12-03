@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<infotexts language="English" nowhitespace="false" translatedname="English">
+  <ordercategorytitle.172>AI</ordercategorytitle.172>
+  <ordercategorydescription.172>Automatic crew duties</ordercategorydescription.172>
+  <ordername.smartercrew>Automatic duties</ordername.smartercrew>
+  <orderdialog.smartercrew>[name], new order AI (Automatic duties).</orderdialog.smartercrew>
+  <ordername.smartercrew_patrol>Patrol the submarine</ordername.smartercrew_patrol>
+  <orderdialog.smartercrew_patrol>[name], new order AI (Patrol the submarine).</orderdialog.smartercrew_patrol>
+  <ordername.smartercrew_gear>Prepare emergency equipment</ordername.smartercrew_gear>
+  <orderdialog.smartercrew_gear>[name], new order AI (Prepare emergency equipment).</orderdialog.smartercrew_gear>
+  <ordername.smartercrew_oxygen>Restock emergency oxygen</ordername.smartercrew_oxygen>
+  <orderdialog.smartercrew_oxygen>[name], new order AI (Restock emergency oxygen).</orderdialog.smartercrew_oxygen>
+  <ordername.smartercrew_fabricate>Craft supplies</ordername.smartercrew_fabricate>
+  <orderdialog.smartercrew_fabricate>[name], new order AI (Craft supplies).</orderdialog.smartercrew_fabricate>
+  <ordername.smartercrew_recycle>Recycle surplus equipment</ordername.smartercrew_recycle>
+  <orderdialog.smartercrew_recycle>[name], new order AI (Recycle surplus equipment).</orderdialog.smartercrew_recycle>
+</infotexts>
