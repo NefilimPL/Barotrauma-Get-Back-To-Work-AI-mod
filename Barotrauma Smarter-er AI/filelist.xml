@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<contentpackage name="Barotrauma Smarter-er AI" modversion="0.1.0" corepackage="false" gameversion="1.15.34.1">
+  <Dependency identifier="luacs" names="LuaCsForBarotrauma" order="Below" />
+  <Orders file="%ModDir%/Content/Orders.xml" />
+  <Other file="%ModDir%/Content/Icons/smartercrew.png" />
+  <Text file="%ModDir%/Content/English.xml" />
+  <Text file="%ModDir%/Content/Polish.xml" />
+</contentpackage>
