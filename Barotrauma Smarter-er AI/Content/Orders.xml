@@ -6,19 +6,19 @@
   <Order identifier="smartercrew" category="172" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="%ModDir%/Content/Icons/smartercrew.png" sourcerect="0,0,128,128" compress="false" />
   </Order>
-  <Order identifier="smartercrew_patrol" category="172" mustmanuallyassign="true" autodismiss="false">
+  <Order identifier="smartercrew_patrol" category="172" hidden="true" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="640,512,128,128" />
   </Order>
-  <Order identifier="smartercrew_gear" category="172" mustmanuallyassign="true" autodismiss="false">
+  <Order identifier="smartercrew_gear" category="172" hidden="true" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="Content/UI/CommandUIBackground.png" sourcerect="384,896,128,128" />
   </Order>
-  <Order identifier="smartercrew_oxygen" category="172" mustmanuallyassign="true" autodismiss="false">
+  <Order identifier="smartercrew_oxygen" category="172" hidden="true" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="128,512,128,128" />
   </Order>
-  <Order identifier="smartercrew_fabricate" category="172" mustmanuallyassign="true" autodismiss="false">
+  <Order identifier="smartercrew_fabricate" category="172" hidden="true" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="384,256,128,128" />
   </Order>
-  <Order identifier="smartercrew_recycle" category="172" mustmanuallyassign="true" autodismiss="false">
+  <Order identifier="smartercrew_recycle" category="172" hidden="true" mustmanuallyassign="true" autodismiss="false">
     <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="768,512,128,128" />
   </Order>
 </Orders>

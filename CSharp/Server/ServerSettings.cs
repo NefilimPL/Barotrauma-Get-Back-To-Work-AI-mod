@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -17,8 +18,10 @@ namespace SmarterCrew
             public double Write = double.NegativeInfinity;
         }
         private readonly ConditionalWeakTable<Client, RequestTimes> requestTimes = new();
+        private static double nextActivity;
 
-        partial void InstallPlatform(Harmony patcher) { }
+        partial void InstallPlatform(Harmony patcher) =>
+            Patch(patcher, typeof(CrewManager), nameof(CrewManager.Update), typeof(CrewPlugin), nameof(SendActivity));
 
         partial void StartNetworking()
         {
@@ -27,6 +30,28 @@ namespace SmarterCrew
         }
 
         private static INetworkingService Network => LuaCsSetup.Instance.NetworkingService;
+
+        private static void SendActivity()
+        {
+            if (!Active || CrewPlanner.Now < nextActivity || GameMain.Server is not GameServer server || !server.GameStarted) { return; }
+            nextActivity = CrewPlanner.Now + 1;
+            if (!Network.IsActive || server.ConnectedClients.Count == 0) { return; }
+            var activity = Character.CharacterList.Where(bot => bot.IsBot && bot.IsOnPlayerTeam && !bot.Removed && !bot.IsDead)
+                .Select(bot => (bot, task: bot.AIController is HumanAIController ai ? CrewObjective.Activity(ai) : ""))
+                .Where(entry => entry.task.Length > 0).ToArray();
+            foreach (var client in server.ConnectedClients)
+            {
+                var visible = activity.Where(entry => client.Character == null || entry.bot.TeamID == client.Character.TeamID).Take(512).ToArray();
+                var message = Network.Start(ActivityChannel);
+                message.WriteUInt16((ushort)visible.Length);
+                foreach (var entry in visible)
+                {
+                    message.WriteUInt16(entry.bot.ID);
+                    message.WriteString(entry.task);
+                }
+                Network.SendToClient(message, client.Connection);
+            }
+        }
 
         private static bool CanEdit(Client client) =>
             Active && client != null && client.HasPermission(ClientPermissions.ManageSettings);

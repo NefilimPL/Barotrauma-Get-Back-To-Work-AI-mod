@@ -25,6 +25,7 @@ namespace SmarterCrew
         internal const string ReadChannel = "smartercrew.v1.read";
         internal const string WriteChannel = "smartercrew.v1.write";
         internal const string StateChannel = "smartercrew.v1.state";
+        internal const string ActivityChannel = "smartercrew.v1.activity";
         private static bool active;
         private Harmony harmony;
 
@@ -37,6 +38,11 @@ namespace SmarterCrew
             Patch(harmony, typeof(AIObjectiveManager), nameof(AIObjectiveManager.CreateObjective),
                 typeof(CrewPlugin), nameof(CreateOrderObjective), postfix: false);
             Patch(harmony, typeof(AIObjectiveRescue), "Act", typeof(CrewRescue), nameof(CrewRescue.EquipPatient), postfix: false);
+            Patch(harmony, typeof(HumanAIController), nameof(HumanAIController.AddCombatObjective), typeof(CombatBehavior),
+                nameof(CombatBehavior.ApplyCombatPolicy), postfix: false);
+            Patch(harmony, typeof(AIObjectiveCombat), "GetWeaponPriority", typeof(CombatBehavior), nameof(CombatBehavior.FavorUsableRangedWeapon));
+            Patch(harmony, typeof(AIObjectiveCombat), "Move", typeof(CombatBehavior),
+                nameof(CombatBehavior.PositionForRangedCombat), postfix: false);
             InstallPlatform(harmony);
         }
 

@@ -30,7 +30,7 @@ namespace SmarterCrew
             {
                 Hull hull => hull,
                 Character character => character.CurrentHull,
-                Item item => item.RootContainer?.CurrentHull ?? item.CurrentHull,
+                Item item => (item.GetRootInventoryOwner() as Character)?.CurrentHull ?? item.RootContainer?.CurrentHull ?? item.CurrentHull,
                 Gap gap => gap.linkedTo.OfType<Hull>().LastOrDefault(),
                 _ => null
             };
@@ -82,7 +82,8 @@ namespace SmarterCrew
             return !NeedsAir(room, out bool suit) || HasGear(suit);
         }
 
-        public (bool allowed, bool gear, bool suit, double distance, int danger) Evaluate(ISpatialEntity target, Hull room, string task)
+        public (bool allowed, bool gear, bool suit, double distance, int danger) Evaluate(ISpatialEntity target, Hull room, string task,
+            bool findRoute = true)
         {
             if (target == null) { return (true, false, false, 0, 0); }
             double distance = Distance(bot.WorldPosition, target.WorldPosition);
@@ -97,7 +98,7 @@ namespace SmarterCrew
             if ((fire && task != "extinguishfires" && task != "rescue") ||
                 (task == "operateweapons" && !RoomSafe(room))) { return default; }
             bool air = NeedsAir(room, out bool suit);
-            if (bot.CurrentHull != null && room != bot.CurrentHull)
+            if (findRoute && bot.CurrentHull != null && room != bot.CurrentHull)
             {
                 if (!paths.TryGetValue(room, out var route))
                 {
