@@ -23,11 +23,9 @@ namespace GetBackToWork
             "reportballastflora", "reportbrokendevices", "requestfirstaid"
         };
 
-        public static IEnumerable<string> Keys =>
-            OrderPrefab.Prefabs.Where(prefab => prefab.ContentPackage is CorePackage)
-                .OrderBy(prefab => prefab.Name.Value, StringComparer.CurrentCulture)
-                .Select(prefab => prefab.Identifier.Value)
-                .Concat(new[] { Gear, Evacuate });
+        public static IEnumerable<OrderPrefab> CrewOrders =>
+            OrderPrefab.Prefabs.Where(prefab => prefab.ContentPackage is CorePackage &&
+                !prefab.Hidden && !prefab.TargetAllCharacters && !prefab.IsDismissal);
 
         public static bool IsCustom(string id) => id == Auto;
         public static bool IsKnown(string key) => key is Gear or Evacuate || Prefab(key)?.ContentPackage is CorePackage;

@@ -28,6 +28,11 @@ namespace GetBackToWork
             {
                 return false;
             }
+            return IsRoleAllowed(task, role);
+        }
+
+        public bool IsRoleAllowed(string task, string role)
+        {
             int index = Array.IndexOf(TaskCatalog.Roles, role);
             return index < 0 || !DisabledRoles.TryGetValue(task, out int mask) || (mask & (1 << index)) == 0;
         }

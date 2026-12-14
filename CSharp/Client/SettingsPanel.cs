@@ -15,6 +15,9 @@ namespace GetBackToWork
     public sealed partial class CrewPlugin
     {
         private const int ModCategory = 173;
+        private const float DutyWidth = 0.36f;
+        private const float RoleWidth = 0.103f;
+        private const float ColumnSpacing = 0.003f;
         private static GUIFrame panel;
         private static GUITextBlock status;
         private static GameClient requestingClient;
@@ -165,12 +168,17 @@ namespace GetBackToWork
             }
         }
 
-        private static string TaskName(string key) => key switch
+        private static string TaskName(string key)
         {
-            TaskCatalog.Gear => L("Sprzęt oddechowy dla rannego", "Breathing gear for a patient"),
-            TaskCatalog.Evacuate => L("Ewakuacja rannego", "Patient evacuation"),
-            _ => TaskCatalog.Prefab(key)?.Name.Value ?? key
-        };
+            if (key == TaskCatalog.Gear) { return L("Sprzęt oddechowy dla rannego", "Breathing gear for a patient"); }
+            if (key == TaskCatalog.Evacuate) { return L("Ewakuacja rannego", "Patient evacuation"); }
+            if (key == "cleanupitems") { return L("Sprzątaj przedmioty", "Clean up items"); }
+            var prefab = TaskCatalog.Prefab(key);
+            string name = prefab?.Name.Value;
+            if (!string.IsNullOrWhiteSpace(name)) { return name; }
+            name = prefab?.ContextualName.Value;
+            return string.IsNullOrWhiteSpace(name) ? key : name;
+        }
 
         private static string RoleName(string role) => role switch
         {
@@ -191,12 +199,19 @@ namespace GetBackToWork
             { RelativeSpacing = 0.012f, Stretch = true };
             var tabs = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.075f), area.RectTransform,
                 minSize: new Point(0, GUI.IntScale(28))), isHorizontal: true) { RelativeSpacing = 0.018f };
-            var matrixHeader = settingsPage == 0
-                ? new GUILayoutGroup(new RectTransform(new Vector2(0.98f, 0.075f), area.RectTransform,
-                    minSize: new Point(0, GUI.IntScale(34))), isHorizontal: true) { RelativeSpacing = 0.004f }
+            var headerSlot = settingsPage == 0
+                ? new GUIFrame(new RectTransform(new Vector2(1f, 0.075f), area.RectTransform,
+                    minSize: new Point(0, GUI.IntScale(34))), null) { CanBeFocused = false }
                 : null;
+            var header = headerSlot == null ? null :
+                new GUILayoutGroup(new RectTransform(Vector2.One, headerSlot.RectTransform, Anchor.CenterLeft),
+                    isHorizontal: true) { RelativeSpacing = ColumnSpacing };
             var list = new GUIListBox(new RectTransform(new Vector2(1f, settingsPage == 0 ? 0.65f : 0.74f), area.RectTransform))
-            { CurrentSelectMode = GUIListBox.SelectMode.None };
+            {
+                CurrentSelectMode = GUIListBox.SelectMode.None,
+                KeepSpaceForScrollBar = true,
+                Padding = new Vector4(GUI.IntScale(7), 0, GUI.IntScale(4), 0)
+            };
             var footer = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.08f), area.RectTransform,
                 minSize: new Point(0, GUI.IntScale(30))), isHorizontal: true) { RelativeSpacing = 0.016f };
             var save = new GUIButton(new RectTransform(new Vector2(0.37f, 1f), footer.RectTransform), L("Zapisz", "Save"));
@@ -208,7 +223,7 @@ namespace GetBackToWork
                 _ => ""
             }, font: GUIStyle.SmallFont, wrap: true);
             var readers = new List<Func<bool>>();
-            string[] pages = { L("Zadania według ról", "Duties by role"), L("Opcje", "Options") };
+            string[] pages = { L("Rozkazy załogi", "Crew orders"), L("Opcje", "Options") };
             for (int i = 0; i < pages.Length; i++)
             {
                 int page = i;
@@ -226,55 +241,25 @@ namespace GetBackToWork
             switch (settingsPage)
             {
                 case 0:
-                    const float taskWidth = 0.25f;
-                    const float roleWidth = 0.119f;
-                    Label(matrixHeader, L("Zadanie", "Duty"), taskWidth);
-                    foreach (string role in TaskCatalog.Roles)
+                    AddRoleHeader(header, L("Rozkaz", "Order"));
+                    list.Content.RectTransform.SizeChanged += AlignHeader;
+                    headerSlot.RectTransform.SizeChanged += AlignHeader;
+                    list.UpdateDimensions();
+                    AlignHeader();
+                    foreach (var order in TaskCatalog.CrewOrders
+                        .Select(prefab => (Prefab: prefab, Name: TaskName(prefab.Identifier.Value)))
+                        .OrderBy(order => order.Name, StringComparer.CurrentCultureIgnoreCase))
                     {
-                        Label(matrixHeader, RoleName(role), roleWidth).TextAlignment = Alignment.Center;
-                    }
-                    foreach (string key in TaskCatalog.Keys)
-                    {
-                        var row = Row();
-                        Label(row, TaskName(key), taskWidth);
-                        for (int index = 0; index < TaskCatalog.Roles.Length; index++)
-                        {
-                            int roleIndex = index;
-                            string role = TaskCatalog.Roles[index];
-                            var cell = new GUIButton(new RectTransform(new Vector2(roleWidth, 0.94f), row.RectTransform),
-                                style: "GUIButtonSmall");
-                            var sprite = TaskCatalog.Prefab(key)?.SymbolSprite;
-                            bool featureOff = key == TaskCatalog.Gear && !draft.EquipPatients ||
-                                key == TaskCatalog.Evacuate && !draft.EvacuatePatients;
-                            GUIImage icon = sprite == null ? null :
-                                new GUIImage(new RectTransform(new Vector2(0.80f, 0.78f), cell.RectTransform, Anchor.Center),
-                                    sprite, scaleToFit: true) { CanBeFocused = false };
-                            UpdateCell(!featureOff && draft.IsAllowed(key, role));
-                            cell.Enabled = !featureOff;
-                            cell.OnClicked = (_, _) =>
-                            {
-                                if (!CanEdit() || responseDeadline > 0) { return false; }
-                                bool next = !draft.IsAllowed(key, role);
-                                draft.SetAllowed(key, roleIndex, next);
-                                UpdateCell(next);
-                                return true;
-                            };
-
-                            void UpdateCell(bool enabled)
-                            {
-                                cell.ToolTip = $"{TaskName(key)} · {RoleName(role)} · " +
-                                    (enabled ? L("Włączone", "On") : L("Wyłączone", "Off"));
-                                if (icon == null) { cell.Text = enabled ? "✓" : "×"; }
-                                else { icon.Color = enabled ? Color.White : new Color(120, 120, 120, 150); }
-                                cell.Color = enabled ? new Color(45, 98, 68) : new Color(75, 58, 60);
-                            }
-                        }
+                        AddDutyRow(order.Prefab.Identifier.Value, order.Name, order.Prefab);
                     }
                     break;
                 default:
                     Toggle(Row(), L("Włącz automatyzację załogi", "Enable crew automation"), draft.Enabled, value => draft.Enabled = value);
                     Toggle(Row(), L("Zakładaj rannym sprzęt oddechowy", "Equip patients with breathing gear"), draft.EquipPatients, n => draft.EquipPatients = n);
                     Toggle(Row(), L("Przenoś nieprzytomnych w bezpieczne miejsce", "Evacuate unconscious patients"), draft.EvacuatePatients, n => draft.EvacuatePatients = n);
+                    AddRoleHeader(Row(), L("Pomoc rannym", "Patient assistance"));
+                    AddDutyRow(TaskCatalog.Gear, TaskName(TaskCatalog.Gear), TaskCatalog.Prefab(TaskCatalog.Gear));
+                    AddDutyRow(TaskCatalog.Evacuate, TaskName(TaskCatalog.Evacuate), TaskCatalog.Prefab(TaskCatalog.Evacuate));
                     Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, 1, 10, n => draft.ScanSeconds = n);
                     Number(L("Minimalny tlen (%)", "Minimum oxygen (%)"), draft.MinOxygen, 5, 80, n => draft.MinOxygen = n);
                     Number(L("Próg zalania (%)", "Flood threshold (%)"), draft.FloodPercent, 25, 95, n => draft.FloodPercent = n);
@@ -321,7 +306,55 @@ namespace GetBackToWork
             }
 
             GUILayoutGroup Row(int height = 33) => new GUILayoutGroup(new RectTransform(new Vector2(1f, 0), list.Content.RectTransform,
-                minSize: new Point(0, GUI.IntScale(height))), isHorizontal: true) { RelativeSpacing = 0.004f };
+                minSize: new Point(0, GUI.IntScale(height))), isHorizontal: true) { RelativeSpacing = ColumnSpacing };
+
+            void AlignHeader()
+            {
+                header.RectTransform.Resize(new Point(list.Content.RectTransform.NonScaledSize.X,
+                    headerSlot.RectTransform.NonScaledSize.Y));
+                header.RectTransform.AbsoluteOffset = new Point((int)list.Padding.X, 0);
+            }
+
+            void AddDutyRow(string key, string name, OrderPrefab prefab)
+            {
+                var row = Row(40);
+                var duty = new GUILayoutGroup(new RectTransform(new Vector2(DutyWidth, 1f), row.RectTransform),
+                    isHorizontal: true) { ChildAnchor = Anchor.CenterLeft, RelativeSpacing = 0.027f };
+                var sprite = prefab?.SymbolSprite;
+                if (sprite != null)
+                {
+                    new GUIImage(new RectTransform(new Vector2(0.14f, 0.64f), duty.RectTransform), sprite, scaleToFit: true)
+                    { CanBeFocused = false, Color = prefab.Color };
+                }
+                var label = Label(duty, name, sprite == null ? 0.98f : 0.81f);
+                label.Padding = Vector4.Zero;
+                label.AutoScaleVertical = true;
+                label.ToolTip = name;
+
+                for (int index = 0; index < TaskCatalog.Roles.Length; index++)
+                {
+                    int roleIndex = index;
+                    string role = TaskCatalog.Roles[index];
+                    var cell = new GUIFrame(new RectTransform(new Vector2(RoleWidth, 1f), row.RectTransform), null)
+                    { CanBeFocused = false };
+                    var tick = new GUITickBox(new RectTransform(new Vector2(0.65f), cell.RectTransform, Anchor.Center,
+                        scaleBasis: ScaleBasis.BothHeight), "")
+                    {
+                        Selected = draft.IsRoleAllowed(key, role),
+                        ToolTip = $"{name} · {RoleName(role)}"
+                    };
+                    tick.OnSelected = value =>
+                    {
+                        if (!CanEdit() || responseDeadline > 0)
+                        {
+                            value.SetSelected(draft.IsRoleAllowed(key, role), callOnSelected: false);
+                            return false;
+                        }
+                        draft.SetAllowed(key, roleIndex, value.Selected);
+                        return true;
+                    };
+                }
+            }
 
             void Number(string label, int value, int min, int max, Action<int> set)
             {
@@ -342,6 +375,22 @@ namespace GetBackToWork
                 });
             }
 
+        }
+
+        private static void AddRoleHeader(GUILayoutGroup header, string title)
+        {
+            Label(header, title, DutyWidth);
+            foreach (string role in TaskCatalog.Roles)
+            {
+                string name = RoleName(role);
+                new GUITextBlock(new RectTransform(new Vector2(RoleWidth, 1f), header.RectTransform), name,
+                    font: GUIStyle.SmallFont, textAlignment: Alignment.Center)
+                {
+                    Padding = Vector4.Zero,
+                    AutoScaleHorizontal = true,
+                    ToolTip = name
+                };
+            }
         }
 
         private static GUITextBlock Label(GUILayoutGroup row, string label, float width) =>
