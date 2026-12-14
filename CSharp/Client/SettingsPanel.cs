@@ -19,21 +19,33 @@ namespace SmarterCrew
         private static GUITextBlock status;
         private static GameClient requestingClient;
         private static double responseDeadline;
+        private static int settingsPage;
+        private static string bonusTask = TaskCatalog.Keys[0];
+        private static CrewSettings editing;
+        private static int editingRevision;
 
         partial void InstallPlatform(Harmony patcher)
         {
             Patch(patcher, typeof(CrewManager), "GetAvailableCategories", typeof(CrewPlugin), nameof(AddOrderCategory));
-            Patch(patcher, typeof(SettingsMenu), nameof(SettingsMenu.Create), typeof(CrewPlugin), nameof(AddSettingsButton));
+            Patch(patcher, typeof(SettingsMenu), nameof(SettingsMenu.RecreateModSettingsTab), typeof(CrewPlugin), nameof(AddModSettingsEntry));
+            Patch(patcher, typeof(SettingsMenu), nameof(SettingsMenu.ShowModSettings), typeof(CrewPlugin), nameof(ShowModSettings), postfix: false);
             Patch(patcher, typeof(SettingsMenu), nameof(SettingsMenu.Close), typeof(CrewPlugin), nameof(CloseSettingsPanel));
             Patch(patcher, typeof(GUI), nameof(GUI.Update), typeof(CrewPlugin), nameof(CheckPermissionAndTimeout));
+            Patch(patcher, typeof(CrewManager), nameof(CrewManager.Update), typeof(CrewPlugin), nameof(UpdateCrewStatus));
         }
 
         partial void StartNetworking()
         {
             Network.Receive(StateChannel, ReceiveState);
+            Network.Receive(ActivityChannel, ReceiveActivity);
         }
 
-        partial void ClosePlatform() => CloseSettingsPanel();
+        partial void ClosePlatform()
+        {
+            CloseSettingsPanel();
+            ClearCrewStatus();
+        }
+
         private static INetworkingService Network => LuaCsSetup.Instance.NetworkingService;
 
         private static void AddOrderCategory(ref List<OrderCategory> __result)
@@ -45,32 +57,80 @@ namespace SmarterCrew
         private static bool CanEdit() => Active &&
             (GameMain.Client?.HasPermission(ClientPermissions.ManageSettings) ?? GameMain.NetworkMember == null);
 
-        private static void AddSettingsButton(SettingsMenu __result)
+        private static void AddModSettingsEntry(SettingsMenu __instance, bool dontAddSettings)
         {
-            if (!CanEdit()) { return; }
-            var mainParent = __result.mainFrame.RectTransform;
-            var button = new GUIButton(new RectTransform(new Vector2(0.20f, 0.060f), mainParent, Anchor.TopRight)
-                { RelativeOffset = new Vector2(0.02f, 0.02f) }, "Smarter-er AI");
-            button.OnClicked = (_, _) =>
+            if (dontAddSettings || TaskCatalog.Prefab(TaskCatalog.Auto)?.ContentPackage is not ContentPackage mod) { return; }
+            var tab = __instance.tabContents[SettingsMenu.Tab.ModSettings].Content;
+            var columns = tab.GetChild<GUILayoutGroup>()?.GetChild<GUILayoutGroup>();
+            var packages = columns?.GetChild(0)?.GetChild<GUILayoutGroup>()?.GetChild<GUIListBox>();
+            var options = columns?.GetChild(1)?.GetChild<GUILayoutGroup>();
+            if (packages == null || options?.GetChild<GUIButton>() is not GUIButton reset) { return; }
+            if (packages.Content.GetChildByUserData(mod) == null)
             {
-                Open(mainParent);
+                new GUITextBlock(new RectTransform(new Vector2(1f, 0.07f), packages.Content.RectTransform), mod.Name)
+                {
+                    CanBeFocused = true,
+                    UserData = mod
+                };
+            }
+
+            var nativeReset = reset.OnClicked;
+            reset.OnClicked = (button, data) =>
+            {
+                if (packages.SelectedComponent?.UserData != mod) { return nativeReset(button, data); }
+                if (!CanEdit() || editing == null || responseDeadline > 0) { return false; }
+                Render(new CrewSettings(), editingRevision, 0);
                 return true;
             };
+            if (packages.SelectedIndex == -1) { packages.Select(mod); }
         }
+
+        private static bool ShowModSettings(ContentPackage contentPackage, GUIFrame contentList)
+        {
+            CloseSettingsPanel();
+            if (contentPackage == null || contentPackage != TaskCatalog.Prefab(TaskCatalog.Auto)?.ContentPackage) { return true; }
+            contentList.ClearChildren();
+            panel = new GUIFrame(new RectTransform(new Vector2(1f, 0.98f), contentList.RectTransform), null);
+            settingsPage = 0;
+            requestingClient = GameMain.Client;
+            if (!CanEdit())
+            {
+                ShowMessage(L("Ustawienia zmienia administrator serwera z uprawnieniem do zarządzania ustawieniami.",
+                    "Changing these settings requires the server's Manage Settings permission."));
+            }
+            else if (requestingClient == null)
+            {
+                Render(SettingsStore.Decode(SettingsStore.Encode(SettingsStore.Current)), SettingsStore.Revision, 0);
+            }
+            else
+            {
+                ShowMessage(L("Odczyt ustawień serwera…", "Reading server settings…"));
+                responseDeadline = CrewPlanner.Now + 10;
+                if (Network.IsActive) { Network.SendToServer(Network.Start(ReadChannel)); }
+            }
+            contentList.RectTransform.RecalculateChildren(resize: true);
+            return false;
+        }
+
+        private static void ShowMessage(string text) =>
+            status = new GUITextBlock(new RectTransform(new Vector2(0.94f, 0.25f), panel.RectTransform, Anchor.TopCenter),
+                text, font: GUIStyle.SmallFont, wrap: true);
 
         private static void CheckPermissionAndTimeout()
         {
             if (panel == null) { return; }
-            if (!CanEdit() || (requestingClient != null && GameMain.Client != requestingClient))
+            if (GameMain.Client != requestingClient || !CanEdit() && (editing != null || responseDeadline > 0))
             {
-                CloseSettingsPanel();
+                responseDeadline = 0;
+                editing = null;
+                panel.ClearChildren();
+                ShowMessage(L("Brak uprawnienia do edycji ustawień AI.", "You do not have permission to change AI settings."));
                 return;
             }
             if (responseDeadline > 0 && CrewPlanner.Now >= responseDeadline)
             {
                 responseDeadline = 0;
-                status.Text = L("Serwer nie odpowiedział. Zamknij panel i otwórz go ponownie.",
-                    "The server did not respond. Close and reopen this panel.");
+                status.Text = L("Serwer nie odpowiedział. Wybierz zakładkę moda ponownie.", "The server did not respond. Select the mod again.");
             }
         }
 
@@ -79,6 +139,7 @@ namespace SmarterCrew
             if (panel != null) { panel.RectTransform.Parent = null; }
             panel = null;
             status = null;
+            editing = null;
             requestingClient = null;
             responseDeadline = 0;
         }
@@ -86,38 +147,10 @@ namespace SmarterCrew
         private static string L(string polish, string english) =>
             GameSettings.CurrentConfig.Language.ToString().Equals("Polish", StringComparison.OrdinalIgnoreCase) ? polish : english;
 
-        private static void Open(RectTransform parent)
-        {
-            if (!CanEdit()) { return; }
-            CloseSettingsPanel();
-            panel = new GUIFrame(new RectTransform(Vector2.One, parent), "GUIBackgroundBlocker");
-            requestingClient = GameMain.Client;
-            if (requestingClient == null)
-            {
-                Render(SettingsStore.Decode(SettingsStore.Encode(SettingsStore.Current)), SettingsStore.Revision, 0);
-                return;
-            }
-
-            var loading = CreateWindow();
-            status = new GUITextBlock(new RectTransform(new Vector2(0.95f, 0.10f), loading.RectTransform, Anchor.Center),
-                L("Odczyt ustawień serwera…", "Reading server settings…"), font: GUIStyle.Font, wrap: true);
-            responseDeadline = CrewPlanner.Now + 10;
-            if (Network.IsActive) { Network.SendToServer(Network.Start(ReadChannel)); }
-        }
-
-        private static GUIFrame CreateWindow()
-        {
-            panel.ClearChildren();
-            var frame = new GUIFrame(new RectTransform(new Vector2(0.98f, 0.98f), panel.RectTransform, Anchor.Center));
-            var close = new GUIButton(new RectTransform(new Vector2(0.13f, 0.066f), frame.RectTransform, Anchor.TopRight)
-                { RelativeOffset = new Vector2(0.02f, 0.02f) }, L("Zamknij", "Close"));
-            close.OnClicked = (_, _) => { CloseSettingsPanel(); return true; };
-            return frame;
-        }
-
         private static void ReceiveState(IReadMessage message)
         {
-            if (panel == null || !CanEdit() || requestingClient == null || GameMain.Client != requestingClient) { return; }
+            if (panel == null || !CanEdit() || requestingClient == null || GameMain.Client != requestingClient ||
+                responseDeadline <= 0) { return; }
             try
             {
                 byte response = message.ReadByte();
@@ -133,84 +166,148 @@ namespace SmarterCrew
             }
         }
 
+        private static string TaskName(string key) => key switch
+        {
+            "rescue" => L("Pomoc rannym", "Treat patients"),
+            "extinguishfires" => L("Gaszenie pożarów", "Put out fires"),
+            "operatereactor" => L("Zasilanie reaktora", "Keep reactor fuelled"),
+            "fightintruders" => L("Obrona przed intruzami", "Defend against intruders"),
+            "fixleaks" => L("Uszczelnianie kadłuba", "Seal hull breaches"),
+            "findweapon" => L("Uzbrojenie i amunicja", "Weapons and ammunition"),
+            "operateweapons" => L("Obsługa działek", "Man the turrets"),
+            "pumpwater" => L("Odpompowywanie wody", "Pump out water"),
+            "repairsystems" => L("Naprawa urządzeń", "Repair equipment"),
+            "return" => L("Powrót na okręt", "Return to the submarine"),
+            "loaditems" => L("Uzupełnianie amunicji i wyposażenia", "Load ammunition and supplies"),
+            "refuelitems" => L("Uzupełnianie paliwa w urządzeniach", "Refuel equipment"),
+            "chargebatteries" => L("Ładowanie akumulatorów", "Charge batteries"),
+            "gardening" => L("Pielęgnacja roślin", "Tend plants"),
+            "steer" => L("Sterowanie okrętem", "Pilot the submarine"),
+            "cleanupitems" => L("Sprzątanie i odzysk z ciał", "Clean up and recover items from bodies"),
+            "deconstructitems" => L("Recykling oznaczonych przedmiotów", "Recycle marked items"),
+            TaskCatalog.Patrol => L("Patrol okrętu", "Patrol the submarine"),
+            TaskCatalog.Gear => L("Przygotowanie sprzętu oddechowego", "Prepare diving gear"),
+            TaskCatalog.Oxygen => L("Napełnianie butli z tlenem", "Refill oxygen tanks"),
+            TaskCatalog.Fabricate => L("Produkcja zapasów", "Fabricate supplies"),
+            TaskCatalog.Recycle => L("Recykling nadwyżek", "Recycle surplus items"),
+            _ => TaskCatalog.Prefab(key)?.Name.Value ?? key
+        };
+
+        private static string RoleName(string role) => role switch
+        {
+            "captain" => L("Kapitan", "Captain"),
+            "securityofficer" => L("Ochrona", "Security"),
+            "medicaldoctor" => L("Medyk", "Medic"),
+            "mechanic" => L("Mechanik", "Mechanic"),
+            "engineer" => L("Inżynier", "Engineer"),
+            _ => L("Asystent", "Assistant")
+        };
+
         private static void Render(CrewSettings draft, int revision, byte response)
         {
-            var frame = CreateWindow();
-            var area = new GUILayoutGroup(new RectTransform(new Vector2(0.94f, 0.84f), frame.RectTransform, Anchor.BottomCenter)
-                { RelativeOffset = new Vector2(0, 0.03f) })
-            { RelativeSpacing = 0.014f, Stretch = true };
-            new GUITextBlock(new RectTransform(new Vector2(0.76f, 0.08f), frame.RectTransform, Anchor.TopLeft)
-                { RelativeOffset = new Vector2(0.03f, 0.012f) }, "Smarter-er AI", font: GUIStyle.LargeFont);
-            var list = new GUIListBox(new RectTransform(new Vector2(1f, 0.80f), area.RectTransform));
-            var footer = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.08f), area.RectTransform), isHorizontal: true)
-            { RelativeSpacing = 0.015f };
-            var save = new GUIButton(new RectTransform(new Vector2(0.24f, 1f), footer.RectTransform), L("Zastosuj", "Apply"));
-            var defaults = new GUIButton(new RectTransform(new Vector2(0.22f, 1f), footer.RectTransform), L("Domyślne", "Defaults"));
-            var statusText = response switch
+            editing = draft;
+            editingRevision = revision;
+            panel.ClearChildren();
+            var area = new GUILayoutGroup(new RectTransform(new Vector2(0.98f, 0.97f), panel.RectTransform, Anchor.Center))
+            { RelativeSpacing = 0.012f, Stretch = true };
+            var tabs = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.075f), area.RectTransform,
+                minSize: new Point(0, GUI.IntScale(28))), isHorizontal: true) { RelativeSpacing = 0.018f };
+            var list = new GUIListBox(new RectTransform(new Vector2(1f, 0.74f), area.RectTransform))
+            { CurrentSelectMode = GUIListBox.SelectMode.None };
+            var footer = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.08f), area.RectTransform,
+                minSize: new Point(0, GUI.IntScale(30))), isHorizontal: true) { RelativeSpacing = 0.016f };
+            var save = new GUIButton(new RectTransform(new Vector2(0.37f, 1f), footer.RectTransform), L("Zapisz AI", "Save AI settings"));
+            status = new GUITextBlock(new RectTransform(new Vector2(0.61f, 1f), footer.RectTransform), response switch
             {
                 1 => L("Zapisano.", "Settings saved."),
-                2 => L("Ustawienia zmieniły się na serwerze. Wczytano bieżącą wersję.", "Settings changed on the server. Current values were loaded."),
-                3 => L("Serwer odrzucił zapis. Wczytano bieżącą wersję.", "The server rejected the change. Current values were loaded."),
+                2 => L("Serwer wczytał nowsze ustawienia.", "The server loaded newer settings."),
+                3 => L("Serwer odrzucił zmianę.", "The server rejected the change."),
                 _ => ""
-            };
-            status = new GUITextBlock(new RectTransform(new Vector2(1f, 0.08f), area.RectTransform), statusText, wrap: true);
+            }, font: GUIStyle.SmallFont, wrap: true);
             var readers = new List<Func<bool>>();
-
-            Toggle(Row(), L("Włącz automatyczną pracę AI", "Enable automatic AI duties"), draft.Enabled, value => draft.Enabled = value);
-            Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, n => draft.ScanSeconds = n);
-            Number(L("Premia za bliskość", "Proximity bonus"), draft.ProximityBonus, n => draft.ProximityBonus = n);
-            Number(L("Kara za brak sprzętu", "Missing equipment penalty"), draft.GearPenalty, n => draft.GearPenalty = n);
-            Number(L("Kara za zagrożenie", "Hazard penalty"), draft.DangerPenalty, n => draft.DangerPenalty = n);
-            Number(L("Minimalny tlen (%)", "Minimum oxygen (%)"), draft.MinOxygen, n => draft.MinOxygen = n);
-            Number(L("Próg zalania (%)", "Flood threshold (%)"), draft.FloodPercent, n => draft.FloodPercent = n);
-            Number(L("Zasięg wykrywania wrogów poza okrętem", "External hostile detection range"), draft.HostileRange, n => draft.HostileRange = n);
-            Number(L("Odstęp między ulepszeniami (s)", "Time between quality upgrades (s)"), draft.UpgradeSeconds, n => draft.UpgradeSeconds = n);
-            Toggle(Row(), L("Zakładaj poszkodowanym sprzęt oddechowy", "Equip patients with breathing gear"), draft.EquipPatients, n => draft.EquipPatients = n);
-            Toggle(Row(), L("Recykling także nadwyżek tej samej jakości", "Recycle excess items of equal quality"), draft.RecycleUnneededStock,
-                n => draft.RecycleUnneededStock = n);
-            Text(L("Docelowe zapasy (id=ilość)", "Stock targets (id=count)"), draft.StockTargets, n => draft.StockTargets = n);
-            Text(L("Przedmioty do ulepszania (id)", "Items eligible for upgrades (id)"), draft.UpgradeItems, n => draft.UpgradeItems = n);
-            Text(L("Przedmioty do recyklingu (id)", "Items eligible for recycling (id)"), draft.RecycleItems, n => draft.RecycleItems = n);
-
-            Label(Row(), L("Zadanie  •  Włączone  •  Priorytet (1 = najwyższy)  •  Opcja  •  Wykluczone role  •  Premie (rola=liczba)",
-                "Task  •  Enabled  •  Priority (1 = highest)  •  Option  •  Excluded roles  •  Bonuses (role=number)"), 1);
-
-            foreach (string id in TaskCatalog.Keys)
+            string[] pages = { L("Zadania", "Duties"), L("Premie ról", "Role bonuses"), L("Zaawansowane", "Advanced") };
+            for (int i = 0; i < pages.Length; i++)
             {
-                var prefab = TaskCatalog.Prefab(id);
-                var rule = TaskCatalog.Rule(draft, id);
-                draft.Tasks[id] = rule;
-                var row = Row();
-                var label = Label(row, prefab?.Name.Value ?? id, 0.26f);
-                label.ToolTip = id + (TaskCatalog.Manual.Contains(id) ? L(" · rozkaz kontekstowy", " · contextual order") : "");
-                Toggle(row, "", rule.Enabled, n => rule.Enabled = n, 0.053f);
-                var priority = Input(row, rule.Priority.ToString(CultureInfo.InvariantCulture), 0.067f);
-                var option = Input(row, rule.Option, 0.12f);
-                option.Enabled = prefab?.Options.Length > 0;
-                option.ToolTip = prefab == null ? "" : string.Join(", ", prefab.Options.Select(o => o.Value));
-                var blocked = Input(row, rule.BlockedRoles, 0.20f);
-                blocked.ToolTip = "captain,securityofficer,medicaldoctor,mechanic,engineer,assistant";
-                var bonuses = Input(row, rule.RoleBonuses, 0.23f);
-                bonuses.ToolTip = "mechanic=15,engineer=10";
-                readers.Add(() =>
+                int page = i;
+                var tab = new GUIButton(new RectTransform(new Vector2(0.32f, 1f), tabs.RectTransform), pages[i], style: "GUIButtonSmall");
+                tab.Enabled = i != settingsPage;
+                tab.OnClicked = (_, _) =>
                 {
-                    if (!int.TryParse(priority.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) { return false; }
-                    rule.Priority = n;
-                    rule.Option = option.Text.Trim();
-                    rule.BlockedRoles = blocked.Text.Trim();
-                    rule.RoleBonuses = bonuses.Text.Trim();
+                    if (responseDeadline > 0 || !ReadFields()) { return false; }
+                    settingsPage = page;
+                    Render(draft, revision, 0);
                     return true;
-                });
+                };
             }
 
-            defaults.OnClicked = (_, _) => { Render(new CrewSettings(), revision, 0); return true; };
+            switch (settingsPage)
+            {
+                case 0:
+                    Toggle(Row(), L("Włącz automatyzację załogi", "Enable crew automation"), draft.Enabled, value => draft.Enabled = value);
+                    Note(L("Priorytet 1 jest najwyższy. Awarie mogą przerwać zwykłą pracę.",
+                        "Priority 1 is highest. Emergencies can interrupt routine work."));
+                    var heading = Row();
+                    Label(heading, L("Zadanie", "Duty"), 0.66f);
+                    Label(heading, L("Priorytet", "Priority"), 0.17f);
+                    Label(heading, L("Aktywne", "Enabled"), 0.15f);
+                    foreach (string key in TaskCatalog.Keys)
+                    {
+                        var rule = EditRule(key);
+                        var row = Row();
+                        Label(row, TaskName(key), 0.66f);
+                        NumberField(row, rule.Priority, 1, 100, value => rule.Priority = value, 0.15f);
+                        Toggle(row, "", rule.Enabled, value => rule.Enabled = value, 0.14f);
+                    }
+                    break;
+                case 1:
+                    Note(L("Premia zwiększa szansę przydziału danej roli. Dostępny bot może przejąć pracę.",
+                        "Bonuses favour a role when assigning work. Other available bots can still take it."));
+                    var picker = new GUIDropDown(new RectTransform(new Vector2(0.94f, 0f), list.Content.RectTransform,
+                        minSize: new Point(0, GUI.IntScale(34))), elementCount: 6);
+                    foreach (string key in TaskCatalog.Keys) { picker.AddItem(TaskName(key), key); }
+                    picker.SelectItem(bonusTask);
+                    picker.OnSelected = (_, item) =>
+                    {
+                        if (item is not string key || responseDeadline > 0 || !ReadFields()) { return false; }
+                        bonusTask = key;
+                        Render(draft, revision, 0);
+                        return true;
+                    };
+                    var selectedRule = EditRule(bonusTask);
+                    CrewSettings.TryReadAssignments(selectedRule.RoleBonuses, -100, 100, out var bonuses);
+                    foreach (string role in TaskCatalog.Roles)
+                    {
+                        Number(RoleName(role), selectedRule.Bonus(role), -100, 100, value =>
+                        {
+                            if (value == 0) { bonuses.Remove(role); }
+                            else { bonuses[role] = value; }
+                            selectedRule.RoleBonuses = string.Join(",", bonuses.Select(pair => $"{pair.Key}={pair.Value}"));
+                        });
+                    }
+                    break;
+                default:
+                    Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, 1, 20, n => draft.ScanSeconds = n);
+                    Number(L("Premia za bliskość", "Proximity bonus"), draft.ProximityBonus, 0, 100, n => draft.ProximityBonus = n);
+                    Number(L("Kara za brak sprzętu", "Missing equipment penalty"), draft.GearPenalty, 0, 150, n => draft.GearPenalty = n);
+                    Number(L("Kara za zagrożenie", "Hazard penalty"), draft.DangerPenalty, 0, 150, n => draft.DangerPenalty = n);
+                    Number(L("Minimalny tlen (%)", "Minimum oxygen (%)"), draft.MinOxygen, 5, 80, n => draft.MinOxygen = n);
+                    Number(L("Próg zalania (%)", "Flood threshold (%)"), draft.FloodPercent, 25, 95, n => draft.FloodPercent = n);
+                    Number(L("Zasięg wykrywania wrogów poza okrętem", "External hostile detection range"), draft.HostileRange, 500, 15000, n => draft.HostileRange = n);
+                    Number(L("Odstęp między ulepszeniami (s)", "Time between upgrades (s)"), draft.UpgradeSeconds, 30, 3600, n => draft.UpgradeSeconds = n);
+                    Toggle(Row(), L("Zakładaj rannym sprzęt oddechowy", "Equip patients with breathing gear"), draft.EquipPatients, n => draft.EquipPatients = n);
+                    Toggle(Row(), L("Odzyskuj też nadwyżki tej samej jakości", "Recycle excess items of equal quality"), draft.RecycleUnneededStock,
+                        n => draft.RecycleUnneededStock = n);
+                    Text(L("Docelowe zapasy (id=ilość)", "Stock targets (id=count)"), draft.StockTargets, n => draft.StockTargets = n);
+                    Text(L("Przedmioty do ulepszania (id)", "Items eligible for upgrades (id)"), draft.UpgradeItems, n => draft.UpgradeItems = n);
+                    Text(L("Przedmioty do recyklingu (id)", "Items eligible for recycling (id)"), draft.RecycleItems, n => draft.RecycleItems = n);
+                    break;
+            }
+
             save.OnClicked = (_, _) =>
             {
-                if (!CanEdit() || responseDeadline > 0) { return false; }
+                if (!CanEdit() || responseDeadline > 0 || !ReadFields()) { return false; }
                 try
                 {
-                    if (!readers.All(read => read()) || !draft.IsValid()) { throw new ArgumentException(); }
-                    TaskCatalog.CheckOptions(draft);
                     if (requestingClient == null)
                     {
                         SettingsStore.Save(draft, revision);
@@ -224,30 +321,51 @@ namespace SmarterCrew
                         message.WriteInt32(revision);
                         message.WriteUInt16((ushort)data.Length);
                         message.WriteBytes(data, 0, data.Length);
-                        Network.SendToServer(message);
                         responseDeadline = CrewPlanner.Now + 10;
                         status.Text = L("Zapis na serwerze…", "Saving on server…");
+                        Network.SendToServer(message);
                     }
                     return true;
                 }
                 catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    status.Text = L("Nie zapisano. Sprawdź wartości i identyfikatory opcji.", "Changes were not saved. Check the values and option IDs.");
+                    status.Text = L("Zapis nie powiódł się.", "Could not save settings.");
                     return false;
                 }
             };
 
-            GUILayoutGroup Row() => new GUILayoutGroup(new RectTransform(new Vector2(1f, 0), list.Content.RectTransform,
-                minSize: new Point(0, GUI.IntScale(35))), isHorizontal: true) { RelativeSpacing = 0.008f };
+            bool ReadFields()
+            {
+                if (readers.All(read => read()) && draft.IsValid()) { return true; }
+                status.Text = L("Sprawdź zakres liczby lub format wpisu.", "Check the number range or entry format.");
+                return false;
+            }
 
-            void Number(string label, int value, Action<int> set)
+            TaskRule EditRule(string key)
+            {
+                if (!draft.Tasks.TryGetValue(key, out var rule)) { draft.Tasks[key] = rule = TaskCatalog.Default(key); }
+                return rule;
+            }
+
+            GUILayoutGroup Row(int height = 33) => new GUILayoutGroup(new RectTransform(new Vector2(1f, 0), list.Content.RectTransform,
+                minSize: new Point(0, GUI.IntScale(height))), isHorizontal: true) { RelativeSpacing = 0.008f };
+
+            void Note(string label) => Label(Row(42), label, 0.97f);
+
+            void Number(string label, int value, int min, int max, Action<int> set)
             {
                 var row = Row();
-                Label(row, label, 0.55f);
-                var field = Input(row, value.ToString(CultureInfo.InvariantCulture), 0.16f);
+                Label(row, label, 0.75f);
+                NumberField(row, value, min, max, set, 0.21f);
+            }
+
+            void NumberField(GUILayoutGroup row, int value, int min, int max, Action<int> set, float width)
+            {
+                var field = Input(row, value.ToString(CultureInfo.InvariantCulture), width);
+                field.ToolTip = $"{min}–{max}";
                 readers.Add(() =>
                 {
-                    if (!int.TryParse(field.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) { return false; }
+                    if (!int.TryParse(field.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < min || n > max) { return false; }
                     set(n);
                     return true;
                 });
@@ -255,23 +373,21 @@ namespace SmarterCrew
 
             void Text(string label, string value, Action<string> set)
             {
-                var row = Row();
-                Label(row, label, 0.31f);
-                var field = Input(row, value, 0.67f);
+                Label(Row(), label, 0.97f);
+                var field = Input(Row(), value, 0.97f);
                 readers.Add(() => { set(field.Text.Trim()); return true; });
             }
         }
 
         private static GUITextBlock Label(GUILayoutGroup row, string label, float width) =>
-            new GUITextBlock(new RectTransform(new Vector2(width, 1f), row.RectTransform), label, font: GUIStyle.SmallFont);
+            new GUITextBlock(new RectTransform(new Vector2(width, 1f), row.RectTransform), label, font: GUIStyle.SmallFont, wrap: true);
 
         private static GUITextBox Input(GUILayoutGroup row, string text, float width) =>
             new GUITextBox(new RectTransform(new Vector2(width, 0.86f), row.RectTransform), text, font: GUIStyle.SmallFont, createPenIcon: false);
 
         private static void Toggle(GUILayoutGroup row, string label, bool current, Action<bool> set, float width = 0.96f)
         {
-            var tick = new GUITickBox(new RectTransform(new Vector2(width, 0.90f), row.RectTransform), label)
-                { Selected = current };
+            var tick = new GUITickBox(new RectTransform(new Vector2(width, 0.90f), row.RectTransform), label) { Selected = current };
             tick.OnSelected = value => { set(value.Selected); return true; };
         }
     }

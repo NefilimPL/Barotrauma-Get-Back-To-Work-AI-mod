@@ -22,6 +22,7 @@ namespace SmarterCrew
             if (data.Length > MaxBytes) { throw new ArgumentException("Settings size"); }
             var value = JsonSerializer.Deserialize<CrewSettings>(Utf8.GetString(data));
             if (value?.IsValid() != true) { throw new ArgumentException("Settings values"); }
+            TaskCatalog.Migrate(value);
             TaskCatalog.CheckOptions(value);
             return value;
         }
@@ -41,8 +42,8 @@ namespace SmarterCrew
         public static void Save(CrewSettings value, int expectedRevision)
         {
             if (expectedRevision != Revision) { throw new InvalidOperationException("stale"); }
+            value = Decode(Encode(value));
             var bytes = Encode(value);
-            value = Decode(bytes);
             Directory.CreateDirectory(Path.GetDirectoryName(PathName));
             string temporary = PathName + ".tmp";
             File.WriteAllBytes(temporary, bytes);

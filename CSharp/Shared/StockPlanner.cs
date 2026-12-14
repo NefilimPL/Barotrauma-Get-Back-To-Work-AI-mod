@@ -19,7 +19,7 @@ namespace SmarterCrew
             AccessTools.MethodDelegate<Action<Fabricator, FabricationRecipe, Character, bool>>(
                 AccessTools.Method(typeof(Fabricator), "StartFabricating", new[] { typeof(FabricationRecipe), typeof(Character), typeof(bool) }));
 
-        public static void Offer(CrewObjective crew, Submarine home, Item[] items, WorkSafety safety, string key,
+        public static void Offer(CrewObjective crew, Submarine home, Item[] items, Item[] stations, WorkSafety safety, string key,
             Action<ISpatialEntity, Func<CrewObjective, AIObjective>, double, string, string, int, IReadOnlyList<Reservation>> offer)
         {
             Character bot = crew.character;
@@ -30,7 +30,7 @@ namespace SmarterCrew
                 var supplies = items.Where(i => CountsAsStock(i) && (i.GetRootInventoryOwner() is not Character || ownerIsFriendly(i)))
                     .ToLookup(i => i.Prefab.Identifier.Value, StringComparer.OrdinalIgnoreCase);
                 var availableMaterials = items.Where(i => IsMaterial(i, bot) && safety.RoomSafe(WorkSafety.RoomOf(i))).ToArray();
-                var machines = items.Where(i => i.GetComponent<Fabricator>() != null && safety.RoomSafe(i.CurrentHull) &&
+                var machines = stations.Where(i => i.GetComponent<Fabricator>() != null && safety.RoomSafe(i.CurrentHull) &&
                     i.IsInteractable(bot) && !UserAt(i, bot)).OrderBy(i => WorkSafety.Distance(i.WorldPosition, bot.WorldPosition)).Take(5);
                 foreach (var station in machines)
                 {
@@ -40,9 +40,8 @@ namespace SmarterCrew
                     {
                         string id = pair.Key;
                         var existing = supplies[id].ToArray();
-                        int pending = items.Count(i => i.GetComponent<Fabricator>() is Fabricator active &&
-                            active.IsActive && CurrentRecipe(active)?.TargetItemPrefabIdentifier == id);
-                        if (pending > 0) { continue; }
+                        if (stations.Any(i => i.GetComponent<Fabricator>() is Fabricator active &&
+                            active.IsActive && CurrentRecipe(active)?.TargetItemPrefabIdentifier == id)) { continue; }
                         bool upgrade = existing.Length >= pair.Value &&
                             CrewSettings.Tokens(settings.UpgradeItems).Contains(id, StringComparer.OrdinalIgnoreCase);
                         if (existing.Length >= pair.Value && !upgrade) { continue; }
@@ -75,7 +74,7 @@ namespace SmarterCrew
             var usable = items.Where(i => i.ConditionPercentage > 10 && !InMachineInput(i) && recyclables.Contains(i.Prefab.Identifier.Value)
                 && (i.GetRootInventoryOwner() is not Character holder || HumanAIController.IsFriendly(bot, holder)))
                 .GroupBy(i => i.Prefab.Identifier.Value, StringComparer.OrdinalIgnoreCase);
-            var deconstructors = items.Where(i => i.GetComponent<Deconstructor>() is { IsActive: false } deconstructor &&
+            var deconstructors = stations.Where(i => i.GetComponent<Deconstructor>() is { IsActive: false } deconstructor &&
                 deconstructor.InputContainer.Inventory.IsEmpty() && safety.RoomSafe(i.CurrentHull) &&
                 i.IsInteractable(bot) && !UserAt(i, bot)).ToArray();
             foreach (var group in usable)

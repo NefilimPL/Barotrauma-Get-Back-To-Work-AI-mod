@@ -63,20 +63,27 @@ namespace SmarterCrew
         public bool Enabled { get; set; }
         public int Priority { get; set; } = 50;
         public string BlockedRoles { get; set; } = "";
-        public string RoleBonuses { get; set; } = "";
+        private string roleBonuses = "";
+        private Dictionary<string, int> bonuses = new(StringComparer.OrdinalIgnoreCase);
+        public string RoleBonuses
+        {
+            get => roleBonuses;
+            set
+            {
+                roleBonuses = value;
+                CrewSettings.TryReadAssignments(value, -100, 100, out bonuses);
+            }
+        }
         public string Option { get; set; } = "";
 
         internal bool IsValid() => Priority is >= 1 and <= 100 && CrewSettings.ValidList(BlockedRoles) &&
             CrewSettings.TryReadAssignments(RoleBonuses, -100, 100, out _) && (Option == "" || CrewSettings.IsId(Option));
 
-        internal bool Allows(string role) => Enabled && !CrewSettings.Tokens(BlockedRoles).Contains(role, StringComparer.OrdinalIgnoreCase);
+        internal int Bonus(string role) => bonuses.TryGetValue(role, out int bonus) ? bonus : 0;
 
         internal double Score(CrewSettings settings, string role, double distance, double penalty, double urgency)
         {
-            if (!Allows(role) || !double.IsFinite(distance)) { return double.NegativeInfinity; }
-            CrewSettings.TryReadAssignments(RoleBonuses, -100, 100, out var bonuses);
-            bonuses.TryGetValue(role, out int bonus);
-            return 100 - Priority + bonus + settings.ProximityBonus / (1 + distance / 700) - penalty + urgency;
+            return 100 - Priority + Bonus(role) + settings.ProximityBonus / (1 + distance / 700) - penalty + urgency;
         }
     }
 }

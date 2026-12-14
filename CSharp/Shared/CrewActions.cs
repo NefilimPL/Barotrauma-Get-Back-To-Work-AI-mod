@@ -4,6 +4,21 @@ using Barotrauma;
 
 namespace SmarterCrew
 {
+    internal sealed class CrewCleanupObjective : AIObjectiveCleanupItem
+    {
+        public CrewCleanupObjective(Item item, Character bot, AIObjectiveManager manager) : base(item, bot, manager) { }
+
+        protected override bool CheckObjectiveState()
+        {
+            if (item.ParentInventory?.Owner is Character { IsDead: true })
+            {
+                Abandon = item.IgnoreByAI(character) || Item.DeconstructItems.Contains(item) || !item.HasAccess(character);
+                return false;
+            }
+            return base.CheckObjectiveState();
+        }
+    }
+
     internal sealed class CrewActionObjective : AIObjective
     {
         private readonly Hull hull;

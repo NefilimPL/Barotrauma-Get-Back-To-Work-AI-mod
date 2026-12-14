@@ -1,6 +1,5 @@
 using System;
 using Barotrauma;
-using System.Linq;
 
 namespace SmarterCrew
 {
@@ -10,6 +9,7 @@ namespace SmarterCrew
         private AIObjective child;
         private bool preparing;
         private float elapsed;
+        private float reviewTimer;
 
         public CrewObjective(Character character, AIObjectiveManager manager, Order order, float modifier)
             : base(character, manager, modifier)
@@ -18,14 +18,32 @@ namespace SmarterCrew
             OrderGiver = order.OrderGiver;
             AllowReplacementByShipCommandManager = false;
             AbandonWhenCannotCompleteSubObjectives = false;
+            CrewPlanner.Invalidate();
         }
 
         public override Identifier Identifier { get; set; }
         public Character OrderGiver { get; }
         public CrewSettings Settings => SettingsStore.Current;
+        public bool Preparing => preparing;
+        public static string Activity(HumanAIController ai)
+        {
+            var manager = ai.ObjectiveManager;
+            if (manager.GetOrder<CrewObjective>() is not CrewObjective crew) { return ""; }
+            if (!crew.Available) { return "paused"; }
+            if (manager.CurrentObjective == crew && crew.Work is Work current)
+            {
+                return crew.Preparing ? TaskCatalog.Gear : current.Key.Task;
+            }
+            if (manager.CurrentObjective is AIObjectiveCombat combat)
+            {
+                return combat.Mode == AIObjectiveCombat.CombatMode.Retreat ? "retreat" : "fightintruders";
+            }
+            if (manager.CurrentObjective is AIObjectiveFindSafety) { return "safety"; }
+            string task = manager.CurrentObjective?.Identifier.Value;
+            return task != null && System.Array.IndexOf(TaskCatalog.Keys, task) >= 0 ? task : "idle";
+        }
         public override bool AllowMultipleInstances => true;
-        public override bool KeepDivingGearOn => work != null || Identifier == TaskCatalog.Gear &&
-            Available && TaskCatalog.Rule(Settings, TaskCatalog.Gear).Allows(TaskCatalog.Role(character));
+        public override bool KeepDivingGearOn => work != null;
         protected override bool AllowOutsideSubmarine => true;
         protected override bool AllowInFriendlySubs => true;
         public Work Work => work;
@@ -39,8 +57,13 @@ namespace SmarterCrew
                 {
                     return false;
                 }
-                var highest = objectiveManager.CurrentOrders.OrderByDescending(o => o.ManualPriority).FirstOrDefault();
-                return highest?.Objective == this && objectiveManager.ForcedOrder == null;
+                if (objectiveManager.ForcedOrder != null) { return false; }
+                Order highest = null;
+                foreach (var order in objectiveManager.CurrentOrders)
+                {
+                    if (highest == null || order.ManualPriority > highest.ManualPriority) { highest = order; }
+                }
+                return highest?.Objective == this;
             }
         }
 
@@ -48,17 +71,24 @@ namespace SmarterCrew
         {
             if (Available)
             {
-                CrewPlanner.Update();
-                if (work != null && !WorkStillAllowed())
+                if (work != null && objectiveManager.CurrentObjective == this) { elapsed += deltaTime; }
+                if (child?.IsCompleted == true)
                 {
-                    Assign(null);
-                    CrewPlanner.Invalidate();
+                    bool wasPreparing = preparing;
+                    StopChild();
+                    if (!wasPreparing) { CrewPlanner.Finished(this, work); }
                 }
-                elapsed += deltaTime;
-                if ((child != null && !child.CanBeCompleted) || (work != null && elapsed > work.TimeLimit))
+                if (work != null && (child?.CanBeCompleted == false || elapsed > work.TimeLimit))
                 {
                     CrewPlanner.SkipTemporarily(this, work);
                 }
+                reviewTimer -= deltaTime;
+                if (work != null && reviewTimer <= 0f)
+                {
+                    reviewTimer = 0.25f;
+                    if (!WorkStillAllowed()) { CrewPlanner.Finished(this, work); }
+                }
+                CrewPlanner.Update();
             }
             else if (work != null)
             {
@@ -67,23 +97,17 @@ namespace SmarterCrew
             base.Update(deltaTime);
         }
 
-        public Work ReuseInProgress(Work next)
-        {
-            if (child == null || work?.Key != next.Key || work.NeedsGear != next.NeedsGear || work.NeedsSuit != next.NeedsSuit)
-            {
-                return next;
-            }
-            return work with { Room = next.Room, Score = next.Score };
-        }
-
         public void Assign(Work next)
         {
-            if (work != null && next != null && work.Key == next.Key && work.NeedsGear == next.NeedsGear &&
-                work.NeedsSuit == next.NeedsSuit) { work = next; return; }
+            if (work == next) { return; }
             StopChild();
             elapsed = 0;
+            reviewTimer = 0;
             work = next;
+            if (character.AIController is HumanAIController ai) { ai.SortTimer = 0f; }
         }
+
+        public void Promote(WorkPriority priority) => work = work with { Priority = priority };
 
         public override void OnDeselected()
         {
@@ -109,26 +133,12 @@ namespace SmarterCrew
         protected override float GetPriority() =>
             Available && work != null ? objectiveManager.GetOrderPriority(this) : 0;
 
-        protected override bool CheckObjectiveState()
-        {
-            if (work != null && (!WorkStillAllowed() || (work.Target is Entity entity && entity.Removed)))
-            {
-                Assign(null);
-                CrewPlanner.Invalidate();
-            }
-            if (child?.IsCompleted == true)
-            {
-                bool wasPreparing = preparing;
-                StopChild();
-                if (wasPreparing) { CrewPlanner.Invalidate(); }
-                else { CrewPlanner.Finished(this, work); }
-            }
-            return false;
-        }
+        protected override bool CheckObjectiveState() => false;
 
         private bool WorkStillAllowed()
         {
-            if (!Available || !TaskCatalog.Rule(Settings, work.Key.Task).Allows(TaskCatalog.Role(character))) { return false; }
+            if (!TaskCatalog.Rule(Settings, work.Key.Task).Enabled || work.Target is Entity { Removed: true } ||
+                work.StillNeeded?.Invoke() == false) { return false; }
             if (work.Room == null || preparing) { return true; }
             var room = WorkSafety.RoomOf(work.Target);
             var safety = new WorkSafety(character, Settings);
@@ -156,7 +166,8 @@ namespace SmarterCrew
                 var vanillaAbort = child.AbortCondition;
                 child.AbortCondition = objective => vanillaAbort?.Invoke(objective) == true ||
                     objective.SourceObjective != this || work?.Key != activeWork.Key ||
-                    (!preparing && WorkSafety.FireIn(work.Room) && work.Key.Task != "extinguishfires" && work.Key.Task != "rescue");
+                    (!preparing && WorkSafety.FireIn(WorkSafety.RoomOf(work.Target)) &&
+                     work.Key.Task != "extinguishfires" && work.Key.Task != "rescue");
                 AddSubObjective(child);
                 child.OnSelected();
             }
