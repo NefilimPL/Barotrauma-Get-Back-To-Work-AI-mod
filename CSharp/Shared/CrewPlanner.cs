@@ -10,7 +10,7 @@ namespace GetBackToWork
     internal readonly record struct WorkKey(string Task, ushort Target, string Variant = "");
     internal readonly record struct Reservation(string Resource, ushort Target, string Variant = "");
 
-    internal enum WorkPriority { Routine, Important, Emergency }
+    internal enum WorkPriority { Background, Routine, Important, Emergency }
 
     internal sealed record Work(WorkKey Key, Reservation Reserve, ISpatialEntity Target, Hull Room,
         Func<CrewObjective, AIObjective> Create, double Score, WorkPriority Priority, bool NeedsGear, bool NeedsSuit,
@@ -70,9 +70,13 @@ namespace GetBackToWork
 
         private sealed record Ship(HashSet<Submarine> Subs, Hull[] Hulls, Gap[] Gaps,
             Item[] Repairs, Item[] LooseItems, Item[] StockEquipment, Item[] Fuel, Item[] WeldingFuel, Item[] Reactors, Item[] Pumps, Item[] Batteries,
-            Item[] Loadable, Item[] Deconstruction, Item[] Planters, Item[] Turrets, Item[] Gear, Item[] Air, CrewMedicalScan Medical);
+            Item[] Loadable, Item[] Deconstruction, Item[] Planters, Item[] Turrets, Item[] Gear, Item[] Air, CrewMedicalScan Medical)
+        {
+            public readonly Dictionary<Item, (ItemContainer Storage, double Score)[]> CleanupDestinations = new();
+        }
 
-        private sealed record Candidate(CrewObjective Crew, Work Work, WorkSafety Safety, bool CanGetGear, bool CanGetSuit);
+        private sealed record Candidate(CrewObjective Crew, Work Work, WorkSafety Safety, bool CanGetGear, bool CanGetSuit,
+            ItemContainer Destination, Func<bool> CanStart);
 
         private sealed record PlanningScan(CrewObjective[] Crew, Character[] Characters, Item[] Items, Hull[] Hulls, Gap[] Gaps, AITarget[] Noises)
         {
@@ -132,7 +136,7 @@ namespace GetBackToWork
                     ship = new Ship(subs, scan.Hulls.Where(h => subs.Contains(h.Submarine)).ToArray(),
                         scan.Gaps.Where(g => subs.Contains(g.Submarine)).ToArray(),
                         onboard.Where(i => !i.IsFullCondition && i.Repairables.Any()).ToArray(),
-                        onboard.Where(i => i.ParentInventory == null).ToArray(),
+                        Item.CleanableItems.Where(i => i.ParentInventory == null && i.Submarine != null && subs.Contains(i.Submarine)).ToArray(),
                         onboard.Where(i => i.HasTag("weapon".ToIdentifier()) || i.HasTag("weldingequipment".ToIdentifier())).ToArray(),
                         onboard.Where(i => i.HasTag(Tags.ReactorFuel) && i.Condition > 0).ToArray(),
                         onboard.Where(i => i.HasTag(Tags.WeldingFuel) && i.Condition > 0).ToArray(),
@@ -180,16 +184,26 @@ namespace GetBackToWork
                     !pick.Crew.CanTakeWork(work.Priority) || cooldowns.ContainsKey((pick.Crew.character, work.Key)) ||
                     (reserved.Contains(work.Reserve) && previous?.Reserve != work.Reserve) ||
                     work.OtherReservations.Any(r => reserved.Contains(r) && previous?.OtherReservations.Contains(r) != true)) { continue; }
-                if (work.StillNeeded?.Invoke() == false) { continue; }
+                if (pick.CanStart?.Invoke() == false || work.StillNeeded?.Invoke() == false) { continue; }
                 if (previous?.Key == work.Key && previous.OtherReservations.SequenceEqual(work.OtherReservations))
                 {
                     scan.Assigned.Add(pick.Crew);
                     pick.Crew.Promote(work.Priority);
                     continue;
                 }
-                remainingRoutes--;
+                remainingRoutes -= pick.Destination == null ? 1 : 2;
                 var path = pick.Safety.Evaluate(work.Room == null ? null : work.Target, work.Room, work.Key.Task);
-                if (!path.allowed || path.gear && !(path.suit ? pick.CanGetSuit : pick.CanGetGear)) { continue; }
+                if (!path.allowed) { continue; }
+                bool needsGear = path.gear;
+                bool needsSuit = path.suit;
+                if (pick.Destination is ItemContainer destination)
+                {
+                    var destinationPath = pick.Safety.Evaluate(destination.Item, WorkSafety.RoomOf(destination.Item), work.Key.Task);
+                    if (!destinationPath.allowed || work.Key.Task == "cleanupitems" && destinationPath.gear) { continue; }
+                    needsGear |= destinationPath.gear;
+                    needsSuit |= destinationPath.suit;
+                }
+                if (needsGear && !(needsSuit ? pick.CanGetSuit : pick.CanGetGear)) { continue; }
                 if (previous != null)
                 {
                     reserved.Remove(previous.Reserve);
@@ -198,7 +212,7 @@ namespace GetBackToWork
                 reserved.Add(work.Reserve);
                 reserved.UnionWith(work.OtherReservations);
                 scan.Assigned.Add(pick.Crew);
-                pick.Crew.Assign(work with { NeedsGear = path.gear, NeedsSuit = path.suit });
+                pick.Crew.Assign(work with { NeedsGear = needsGear, NeedsSuit = needsSuit });
             }
             return false;
         }
@@ -369,21 +383,58 @@ namespace GetBackToWork
                         {
                             Offer(weapon, c => new AIObjectiveGetItem(bot, weapon, c.objectiveManager, equip: true)
                             { MustBeSpecificItem = true }, urgency: 24, resource: "item", priority: WorkPriority.Important,
-                                stillNeeded: () => !weapon.Removed && StockIsFree(weapon, bot) &&
-                                    bot.Inventory.FindItem(IsWeapon, recursive: true) == null);
+                                stillNeeded: () => IsWeapon(weapon) && StockIsFree(weapon, bot),
+                                canStart: () => bot.Inventory.FindItem(IsWeapon, recursive: true) == null);
                         }
                         break;
                     case "cleanupitems":
-                        foreach (var item in Nearby(ship.LooseItems.Where(i => CanClean(i, bot))))
+                        if (!crew.CanTakeWork(WorkPriority.Background)) { break; }
+                        var lockers = ship.Loadable.Select(i => i.GetComponent<ItemContainer>())
+                            .Where(storage => CrewCleanupObjective.CanUseStorage(storage, bot) &&
+                                safety.RoomSafe(WorkSafety.RoomOf(storage.Item))).ToHashSet();
+                        if (lockers.Count == 0) { break; }
+                        int plannedItems = 0;
+                        foreach (var item in ship.LooseItems.Where(i => CanClean(i, bot))
+                            .OrderBy(i => WorkSafety.Distance(bot.WorldPosition, i.WorldPosition)))
                         {
-                            Offer(item, c => new AIObjectiveCleanupItem(item, bot, c.objectiveManager), resource: "item",
-                                stillNeeded: () => item.ParentInventory == null || item.GetRootInventoryOwner() == bot);
+                            var choices = FindCleanupDestinations(ship, item).Where(choice => lockers.Contains(choice.Storage)).Take(4).ToArray();
+                            if (choices.Length == 0) { continue; }
+                            foreach (var choice in choices)
+                            {
+                                var storage = choice.Storage;
+                                var locker = storage.Item.RootContainer ?? storage.Item;
+                                Offer(item, c => new CrewCleanupObjective(item, bot, c.objectiveManager, storage),
+                                    resource: "item", priority: WorkPriority.Background, urgency: choice.Score,
+                                    otherReservations: new[] { new Reservation("item", locker.ID) },
+                                    stillNeeded: () => item.ParentInventory == null || item.GetRootInventoryOwner() == bot,
+                                    destination: storage,
+                                    canStart: () => CrewCleanupObjective.CanUseStorage(storage, bot) &&
+                                        CrewCleanupObjective.StorageScore(storage, item) > 0);
+                            }
+                            if (++plannedItems == 7) { break; }
                         }
                         break;
                     case "deconstructitems":
-                        foreach (var item in Nearby(ship.Deconstruction.Where(IsFree)))
+                        var deconstructors = ship.Loadable.Select(i => i.GetComponent<Deconstructor>())
+                            .OfType<Deconstructor>().ToArray();
+                        if (deconstructors.Length == 0) { break; }
+                        int plannedDeconstruction = 0;
+                        foreach (var item in ship.Deconstruction.Where(IsFree)
+                            .OrderBy(item => WorkSafety.Distance(bot.WorldPosition, item.WorldPosition)))
                         {
-                            Offer(item, c => new AIObjectiveDeconstructItem(item, bot, c.objectiveManager), resource: "item");
+                            var machines = deconstructors.Where(d => CanLoadDeconstructor(d, item, bot))
+                                .OrderBy(d => WorkSafety.Distance(item.WorldPosition, d.Item.WorldPosition)).Take(4).ToArray();
+                            if (machines.Length == 0) { continue; }
+                            foreach (var machine in machines)
+                            {
+                                Offer(item, c => CreateDeconstruction(item, bot, c.objectiveManager, machine), resource: "item",
+                                    otherReservations: new[] { new Reservation("item", machine.Item.ID) },
+                                    stillNeeded: () => Item.DeconstructItems.Contains(item) && IsFree(item) &&
+                                        !machine.Item.Removed && machine.Item.HasAccess(bot),
+                                    destination: machine.InputContainer,
+                                    canStart: () => CanLoadDeconstructor(machine, item, bot));
+                            }
+                            if (++plannedDeconstruction == 7) { break; }
                         }
                         break;
                     case "loaditems":
@@ -416,10 +467,11 @@ namespace GetBackToWork
                         }
                         break;
                     case "gardening":
-                        foreach (var item in Nearby(ship.Planters.Where(i => i.HasAccess(bot) && !UserAt(i, bot))))
+                        foreach (var item in Nearby(ship.Planters.Where(i => NeedsGardening(i, bot))))
                         {
-                            Offer(item, c => Vanilla(c, prefab, optionName, item), resource: "station",
-                                stillNeeded: () => !UserAt(item, bot));
+                            Offer(item, c => CreateGardening(item.GetComponent<Planter>(), bot, c.objectiveManager), resource: "station",
+                                stillNeeded: () => AIObjectiveGardening.IsValidTarget(item, bot) && !UserAt(item, bot),
+                                canStart: () => NeedsGardening(item, bot));
                         }
                         break;
                     case "escapehandcuffs":
@@ -515,7 +567,8 @@ namespace GetBackToWork
                 void Offer(ISpatialEntity target, Func<CrewObjective, AIObjective> create, double urgency = 0,
                            string resource = null, string variant = "", int limit = 70, bool missingTool = false,
                            bool ignoreTargetRoom = false, IReadOnlyList<Reservation> otherReservations = null,
-                           WorkPriority priority = WorkPriority.Routine, Func<bool> stillNeeded = null)
+                           WorkPriority priority = WorkPriority.Routine, Func<bool> stillNeeded = null,
+                           ItemContainer destination = null, Func<bool> canStart = null)
                 {
                     if (!crew.CanTakeWork(priority)) { return; }
                     ushort id = target is Entity entity ? entity.ID : bot.ID;
@@ -530,7 +583,7 @@ namespace GetBackToWork
                     var reservation = new Reservation(resource ?? key, id);
                     var candidate = new Work(workKey, reservation, target, room, create, score, priority, path.gear, path.suit,
                         limit, otherReservations ?? Array.Empty<Reservation>(), stillNeeded);
-                    picks.Add(new Candidate(crew, candidate, safety, canGetGear, canGetSuit));
+                    picks.Add(new Candidate(crew, candidate, safety, canGetGear, canGetSuit, destination, canStart));
                 }
             }
 
@@ -558,9 +611,34 @@ namespace GetBackToWork
         }
 
         private static bool CanClean(Item item, Character bot) =>
-            item.ParentInventory == null && !item.DontCleanUp && !item.Illegitimate && !item.IgnoreByAI(bot) &&
-            !Item.DeconstructItems.Contains(item) && StockIsFree(item, bot) &&
-            item.GetComponents<Pickable>().Any(component => component is not Door && component.CanBePicked);
+            item.ParentInventory == null && StockIsFree(item, bot) &&
+            AIObjectiveCleanupItems.IsValidTarget(item, bot, checkInventory: true, allowUnloading: false);
+
+        private static bool NeedsGardening(Item item, Character bot) =>
+            AIObjectiveGardening.IsValidTarget(item, bot) && !UserAt(item, bot) &&
+            AIObjectiveGardening.GetTargetPriority(item, bot) > 0f;
+
+        private static AIObjectiveGardeningSpecificPlant CreateGardening(Planter planter, Character bot, AIObjectiveManager manager) =>
+            new AIObjectiveGardeningSpecificPlant(bot, manager, planter) { Repeat = false };
+
+        private static AIObjectiveDeconstructItem CreateDeconstruction(Item item, Character bot, AIObjectiveManager manager, Deconstructor machine) =>
+            new AIObjectiveDeconstructItem(item, bot, manager) { deconstructor = machine };
+
+        private static bool CanLoadDeconstructor(Deconstructor machine, Item target, Character bot) =>
+            machine.Item.Condition > 0f && StockIsFree(machine.Item, bot) &&
+            machine.InputContainer is ItemContainer input && !input.Inventory.Locked &&
+            (input.Inventory.Contains(target) || input.Inventory.CanBePut(target)) &&
+            (!target.Prefab.DeconstructItems.Any() || target.Prefab.DeconstructItems.Any(output => output.IsValidDeconstructor(machine.Item)));
+
+        private static (ItemContainer Storage, double Score)[] FindCleanupDestinations(Ship ship, Item item)
+        {
+            if (ship.CleanupDestinations.TryGetValue(item, out var destinations)) { return destinations; }
+            destinations = ship.Loadable.Select(i => i.GetComponent<ItemContainer>())
+                .Select(storage => (Storage: storage, Score: CrewCleanupObjective.StorageScore(storage, item)))
+                .Where(choice => choice.Score > 0).OrderByDescending(choice => choice.Score).ToArray();
+            ship.CleanupDestinations.Add(item, destinations);
+            return destinations;
+        }
 
         public static AIObjective Vanilla(CrewObjective root, OrderPrefab prefab, string option, Item item = null)
         {

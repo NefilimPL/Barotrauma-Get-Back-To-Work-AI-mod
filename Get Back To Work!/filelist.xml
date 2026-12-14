@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<contentpackage name="Get Back To Work!" modversion="1.0.2" corepackage="false" gameversion="1.15.38.1">
+<contentpackage name="Get Back To Work!" modversion="1.0.4" corepackage="false" gameversion="1.15.38.1">
   <Dependency identifier="luacs" names="LuaCsForBarotrauma" order="Below" />
   <Orders file="%ModDir%/Content/Orders.xml" />
   <Other file="%ModDir%/Content/Icons/getbacktowork.png" />

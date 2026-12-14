@@ -52,6 +52,7 @@ namespace GetBackToWork
         public bool CanTakeWork(WorkPriority priority)
         {
             if (work == null) { return priority == WorkPriority.Emergency || retryDelay <= 0f; }
+            if (priority == WorkPriority.Routine && child is CrewCleanupObjective { Carrying: true }) { return false; }
             return priority > work.Priority &&
                 (priority == WorkPriority.Emergency || elapsed >= Settings.TaskCommitmentSeconds);
         }
@@ -86,7 +87,7 @@ namespace GetBackToWork
                     if (retryDelay <= 0f) { CrewPlanner.Invalidate(); }
                 }
                 if (work != null && objectiveManager.CurrentObjective == this) { elapsed += deltaTime; }
-                if (child?.IsCompleted == true)
+                if (child?.IsCompleted == true || child is CrewCleanupObjective { Delivered: true })
                 {
                     bool wasPreparing = preparing;
                     StopChild();
