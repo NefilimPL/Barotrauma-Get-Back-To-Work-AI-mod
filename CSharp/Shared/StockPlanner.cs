@@ -1,3 +1,4 @@
+#if LEGACY_SMARTER_CREW
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -306,3 +307,4 @@ namespace SmarterCrew
         }
     }
 }
+#endif

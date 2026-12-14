@@ -8,7 +8,7 @@ using Barotrauma.LuaCs;
 using Barotrauma.Networking;
 using HarmonyLib;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     public sealed partial class CrewPlugin
     {
@@ -39,17 +39,20 @@ namespace SmarterCrew
             var activity = Character.CharacterList.Where(bot => bot.IsBot && bot.IsOnPlayerTeam && !bot.Removed && !bot.IsDead)
                 .Select(bot => (bot, task: bot.AIController is HumanAIController ai ? CrewObjective.Activity(ai) : ""))
                 .Where(entry => entry.task.Length > 0).ToArray();
-            foreach (var client in server.ConnectedClients)
+            foreach (var team in server.ConnectedClients.GroupBy(client => client.Character?.TeamID))
             {
-                var visible = activity.Where(entry => client.Character == null || entry.bot.TeamID == client.Character.TeamID).Take(512).ToArray();
-                var message = Network.Start(ActivityChannel);
-                message.WriteUInt16((ushort)visible.Length);
-                foreach (var entry in visible)
+                var visible = activity.Where(entry => team.Key == null || entry.bot.TeamID == team.Key).Take(512).ToArray();
+                foreach (var client in team)
                 {
-                    message.WriteUInt16(entry.bot.ID);
-                    message.WriteString(entry.task);
+                    var message = Network.Start(ActivityChannel);
+                    message.WriteUInt16((ushort)visible.Length);
+                    foreach (var entry in visible)
+                    {
+                        message.WriteUInt16(entry.bot.ID);
+                        message.WriteString(entry.task);
+                    }
+                    Network.SendToClient(message, client.Connection);
                 }
-                Network.SendToClient(message, client.Connection);
             }
         }
 

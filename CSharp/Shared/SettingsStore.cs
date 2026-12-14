@@ -4,13 +4,13 @@ using System.Text;
 using System.Text.Json;
 using Barotrauma;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     internal static class SettingsStore
     {
         public const int MaxBytes = 48000;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
-        private static readonly string PathName = Path.Combine("ModSettings", "SmarterCrew.json");
+        private static readonly string PathName = Path.Combine("ModSettings", "GetBackToWork.json");
 
         public static CrewSettings Current { get; private set; } = new CrewSettings();
         public static int Revision { get; private set; }
@@ -22,8 +22,6 @@ namespace SmarterCrew
             if (data.Length > MaxBytes) { throw new ArgumentException("Settings size"); }
             var value = JsonSerializer.Deserialize<CrewSettings>(Utf8.GetString(data));
             if (value?.IsValid() != true) { throw new ArgumentException("Settings values"); }
-            TaskCatalog.Migrate(value);
-            TaskCatalog.CheckOptions(value);
             return value;
         }
 
@@ -35,7 +33,7 @@ namespace SmarterCrew
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is JsonException)
             {
-                DebugConsole.NewMessage("[SmarterCrew] " + ex.Message);
+                DebugConsole.NewMessage("[Get Back To Work!] " + ex.Message);
             }
         }
 
@@ -50,7 +48,7 @@ namespace SmarterCrew
             File.Move(temporary, PathName, overwrite: true);
             Current = value;
             Revision++;
-            CrewPlanner.Clear();
+            CrewPlanner.SettingsChanged();
         }
     }
 }

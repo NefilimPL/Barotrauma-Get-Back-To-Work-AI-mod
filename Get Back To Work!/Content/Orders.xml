@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Orders>
+  <OrderCategory category="173" color="102,211,217,250">
+    <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="512,0,128,128" />
+  </OrderCategory>
+  <Order identifier="getbacktowork" category="173" mustmanuallyassign="true" autodismiss="false">
+    <Sprite texture="%ModDir%/Content/Icons/getbacktowork.png" sourcerect="0,0,128,128" compress="false" />
+  </Order>
+  <Order identifier="getbacktowork_equip" category="173" hidden="true" mustmanuallyassign="true">
+    <Sprite texture="Content/UI/CommandUIBackground.png" sourcerect="384,896,128,128" />
+  </Order>
+  <Order identifier="getbacktowork_evacuate" category="173" hidden="true" mustmanuallyassign="true">
+    <Sprite texture="Content/UI/CommandUIAtlas.png" sourcerect="0,128,128,128" />
+  </Order>
+</Orders>

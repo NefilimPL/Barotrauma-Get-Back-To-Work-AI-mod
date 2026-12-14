@@ -1,3 +1,4 @@
+#if LEGACY_SMARTER_CREW
 using System;
 using System.Linq;
 using Barotrauma;
@@ -110,3 +111,4 @@ namespace SmarterCrew
         }
     }
 }
+#endif
