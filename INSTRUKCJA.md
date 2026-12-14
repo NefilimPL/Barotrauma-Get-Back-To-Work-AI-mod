@@ -21,7 +21,9 @@ Specjalizacja daje premię do przydziału. Mechanik ma pierwszeństwo przy podob
 
 W **Opcjach** ustawienie **Ochrona rozpoczętego zadania (s)** określa, jak długo bot trzyma się bieżącej pracy, zanim może ją zastąpić pilniejszym przydziałem. Domyślna wartość to 8 sekund aktywnej pracy. Przy przerwanym zadaniu bot odczeka do 2 sekund przed kolejnym zwykłym przydziałem. Awarie i rozkazy gracza mają pierwszeństwo. Wartość 0 przywraca przełączanie według samych priorytetów kolejki.
 
-Sprzątanie ma najniższy priorytet w kolejce. Bot dostaje przedmiot i odpowiedni schowek w jednym przydziale. Schowek jest zarezerwowany do końca transportu.
+Sprzątanie i regulacja ładowania baterii mają najniższy priorytet w kolejce. Bot dostaje przedmiot i odpowiedni schowek w jednym przydziale. Schowek jest zarezerwowany do końca transportu. Jeśli schowek przestanie być dostępny, bot może dokończyć transport do innego miejsca. Przedmioty bez preferowanego schowka mogą trafić do zgodnego pojemnika.
+
+Boty ustawiają ładowanie zgodnie z dostępnymi krokami regulacji baterii. Automatyczna regulacja pomija baterie z podłączonym wejściem sterującym `set_rate`.
 
 Dekonstrukcja rezerwuje maszynę na czas transportu. Ogrodnictwo trafia do kolejki, gdy roślina wymaga pielęgnacji, i kończy się, gdy doniczka nie potrzebuje dalszej pracy.
 

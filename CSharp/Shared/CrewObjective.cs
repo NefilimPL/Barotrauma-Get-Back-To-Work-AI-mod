@@ -6,6 +6,7 @@ namespace GetBackToWork
     internal sealed class CrewObjective : AIObjective
     {
         private Work work;
+        private Item cleanupCargo;
         private AIObjective child;
         private bool preparing;
         private float elapsed;
@@ -45,14 +46,18 @@ namespace GetBackToWork
         }
         public override bool AllowMultipleInstances => true;
         public override bool KeepDivingGearOn => work != null;
+        public override bool ForceRun => CarryingCleanup;
         protected override bool AllowOutsideSubmarine => true;
         protected override bool AllowInFriendlySubs => true;
         public Work Work => work;
+        private bool CarryingCleanup => work?.Key.Task == "cleanupitems" &&
+            work.Target is Item { Removed: false } item && item.IsOwnedBy(character);
+        public Item CleanupCargo => cleanupCargo is { Removed: false } item && item.IsOwnedBy(character) ? item : null;
 
         public bool CanTakeWork(WorkPriority priority)
         {
             if (work == null) { return priority == WorkPriority.Emergency || retryDelay <= 0f; }
-            if (priority == WorkPriority.Routine && child is CrewCleanupObjective { Carrying: true }) { return false; }
+            if (priority == WorkPriority.Routine && CarryingCleanup) { return false; }
             return priority > work.Priority &&
                 (priority == WorkPriority.Emergency || elapsed >= Settings.TaskCommitmentSeconds);
         }
@@ -121,6 +126,8 @@ namespace GetBackToWork
         public void Assign(Work next)
         {
             if (work == next) { return; }
+            if (CarryingCleanup) { cleanupCargo = (Item)work.Target; }
+            else if (CleanupCargo == null) { cleanupCargo = null; }
             StopChild();
             elapsed = 0;
             reviewTimer = 0;

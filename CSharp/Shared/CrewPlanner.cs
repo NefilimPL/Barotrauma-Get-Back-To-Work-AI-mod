@@ -136,7 +136,7 @@ namespace GetBackToWork
                     ship = new Ship(subs, scan.Hulls.Where(h => subs.Contains(h.Submarine)).ToArray(),
                         scan.Gaps.Where(g => subs.Contains(g.Submarine)).ToArray(),
                         onboard.Where(i => !i.IsFullCondition && i.Repairables.Any()).ToArray(),
-                        Item.CleanableItems.Where(i => i.ParentInventory == null && i.Submarine != null && subs.Contains(i.Submarine)).ToArray(),
+                        onboard.Where(CrewCleanupObjective.IsLoosePickup).ToArray(),
                         onboard.Where(i => i.HasTag("weapon".ToIdentifier()) || i.HasTag("weldingequipment".ToIdentifier())).ToArray(),
                         onboard.Where(i => i.HasTag(Tags.ReactorFuel) && i.Condition > 0).ToArray(),
                         onboard.Where(i => i.HasTag(Tags.WeldingFuel) && i.Condition > 0).ToArray(),
@@ -394,8 +394,12 @@ namespace GetBackToWork
                                 safety.RoomSafe(WorkSafety.RoomOf(storage.Item))).ToHashSet();
                         if (lockers.Count == 0) { break; }
                         int plannedItems = 0;
-                        foreach (var item in ship.LooseItems.Where(i => CanClean(i, bot))
-                            .OrderBy(i => WorkSafety.Distance(bot.WorldPosition, i.WorldPosition)))
+                        var carried = crew.CleanupCargo;
+                        var loose = ship.LooseItems.Where(i => CanClean(i, bot))
+                            .OrderBy(i => WorkSafety.Distance(bot.WorldPosition, i.WorldPosition));
+                        IEnumerable<Item> cleanupTargets = carried != null && StockIsFree(carried, bot) &&
+                            !Item.DeconstructItems.Contains(carried) ? new[] { carried } : loose;
+                        foreach (var item in cleanupTargets)
                         {
                             var choices = FindCleanupDestinations(ship, item).Where(choice => lockers.Contains(choice.Storage)).Take(4).ToArray();
                             if (choices.Length == 0) { continue; }
@@ -404,7 +408,8 @@ namespace GetBackToWork
                                 var storage = choice.Storage;
                                 var locker = storage.Item.RootContainer ?? storage.Item;
                                 Offer(item, c => new CrewCleanupObjective(item, bot, c.objectiveManager, storage),
-                                    resource: "item", priority: WorkPriority.Background, urgency: choice.Score,
+                                    resource: "item", variant: $"storage:{storage.Item.ID}",
+                                    priority: WorkPriority.Background, urgency: choice.Score + (item == carried ? 75 : 0),
                                     otherReservations: new[] { new Reservation("item", locker.ID) },
                                     stillNeeded: () => item.ParentInventory == null || item.GetRootInventoryOwner() == bot,
                                     destination: storage,
@@ -455,15 +460,17 @@ namespace GetBackToWork
                         }
                         break;
                     case "chargebatteries":
+                        if (!crew.CanTakeWork(WorkPriority.Background)) { break; }
                         foreach (var item in Nearby(ship.Batteries.Where(i => i.GetComponent<PowerContainer>() is PowerContainer battery &&
-                            i.Condition > 0 && i.HasAccess(bot) && NeedsChargeChange(battery))))
+                            CanAdjustBattery(battery, bot) && NeedsChargeChange(battery, optionName))))
                         {
                             var battery = item.GetComponent<PowerContainer>();
                             Offer(item, c => new AIObjectiveOperateItem(battery, bot, c.objectiveManager, optionName.ToIdentifier(), requireEquip: false)
                             {
-                                Override = true,
-                                completionCondition = () => !NeedsChargeChange(battery)
-                            }, resource: "station", stillNeeded: () => NeedsChargeChange(battery) && !UserAt(item, bot));
+                                Override = true
+                            }, resource: "station", priority: WorkPriority.Background,
+                                stillNeeded: () => CanAdjustBattery(battery, bot),
+                                canStart: () => NeedsChargeChange(battery, optionName));
                         }
                         break;
                     case "gardening":
@@ -515,9 +522,6 @@ namespace GetBackToWork
                         }
                         break;
                 }
-
-                bool NeedsChargeChange(PowerContainer battery) =>
-                    optionName == "stopcharging" ? battery.RechargeRatio > 0f : battery.RechargeRatio < 0.5f;
 
                 void OfferPatient(Character patient, string task)
                 {
@@ -613,6 +617,18 @@ namespace GetBackToWork
         private static bool CanClean(Item item, Character bot) =>
             item.ParentInventory == null && StockIsFree(item, bot) &&
             AIObjectiveCleanupItems.IsValidTarget(item, bot, checkInventory: true, allowUnloading: false);
+
+        private static bool CanAdjustBattery(PowerContainer battery, Character bot) =>
+            battery.Item.Condition > 0f && !battery.OutputDisabled && battery.Item.HasAccess(bot) && !UserAt(battery.Item, bot) &&
+            battery.Item.Connections?.Any(connection => connection.Name == "set_rate" && connection.Wires.Count > 0) != true;
+
+        private static bool NeedsChargeChange(PowerContainer battery, string option)
+        {
+            if (option == "stopcharging") { return battery.RechargeSpeed > 0f; }
+            float requested = battery.MaxRechargeSpeed * 0.5f;
+            float available = MathUtils.RoundTowardsClosest(requested, Math.Max(battery.MaxRechargeSpeed * 0.1f, 1f));
+            return battery.RechargeSpeed + 0.05f < Math.Min(requested, available);
+        }
 
         private static bool NeedsGardening(Item item, Character bot) =>
             AIObjectiveGardening.IsValidTarget(item, bot) && !UserAt(item, bot) &&
