@@ -261,6 +261,8 @@ namespace GetBackToWork
                     AddDutyRow(TaskCatalog.Gear, TaskName(TaskCatalog.Gear), TaskCatalog.Prefab(TaskCatalog.Gear));
                     AddDutyRow(TaskCatalog.Evacuate, TaskName(TaskCatalog.Evacuate), TaskCatalog.Prefab(TaskCatalog.Evacuate));
                     Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, 1, 10, n => draft.ScanSeconds = n);
+                    Number(L("Ochrona rozpoczętego zadania (s)", "Protect active duties (s)"), draft.TaskCommitmentSeconds, 0, 30,
+                        n => draft.TaskCommitmentSeconds = n);
                     Number(L("Minimalny tlen (%)", "Minimum oxygen (%)"), draft.MinOxygen, 5, 80, n => draft.MinOxygen = n);
                     Number(L("Próg zalania (%)", "Flood threshold (%)"), draft.FloodPercent, 25, 95, n => draft.FloodPercent = n);
                     Number(L("Zasięg wykrywania wrogów poza okrętem", "External hostile detection range"), draft.HostileRange, 500, 15000, n => draft.HostileRange = n);

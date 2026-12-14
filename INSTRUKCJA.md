@@ -19,6 +19,8 @@ Boty same wykrywają m.in. wycieki, pożary, uszkodzony sprzęt, rannych, intruz
 
 Specjalizacja daje premię do przydziału. Mechanik ma pierwszeństwo przy podobnej odległości od wycieku, a medyk przy podobnej odległości od rannego. Bliższy bot z narzędziem albo właściwym lekiem może otrzymać pracę. Bot rezerwuje cel do zakończenia, utraty możliwości działania lub przerwania przez pilniejsze zadanie.
 
+W **Opcjach** ustawienie **Ochrona rozpoczętego zadania (s)** określa, jak długo bot trzyma się bieżącej pracy, zanim może ją zastąpić pilniejszym przydziałem. Domyślna wartość to 8 sekund aktywnej pracy. Przy przerwanym zadaniu bot odczeka do 2 sekund przed kolejnym zwykłym przydziałem. Awarie i rozkazy gracza mają pierwszeństwo. Wartość 0 przywraca przełączanie według samych priorytetów kolejki.
+
 Ratownik może wyposażyć nieprzytomnego w sprawną maskę lub kombinezon z tlenem. Jeśli ratownik ma na sobie maskę i znajdzie odpowiedni kombinezon z tlenem, może założyć go sobie i przekazać maskę rannemu. Ewakuacja kieruje nieprzytomnego do bezpiecznego pomieszczenia, preferując miejsce z medykiem lub odpowiednim lekiem. Droga musi pozwalać na przejście obu postaci.
 
 - [LuaCsForBarotrauma w Warsztacie Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234)

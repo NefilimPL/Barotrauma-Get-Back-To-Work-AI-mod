@@ -10,6 +10,7 @@ namespace GetBackToWork
         private bool preparing;
         private float elapsed;
         private float reviewTimer;
+        private float retryDelay;
 
         public CrewObjective(Character character, AIObjectiveManager manager, Order order, float modifier)
             : base(character, manager, modifier)
@@ -48,6 +49,13 @@ namespace GetBackToWork
         protected override bool AllowInFriendlySubs => true;
         public Work Work => work;
 
+        public bool CanTakeWork(WorkPriority priority)
+        {
+            if (work == null) { return priority == WorkPriority.Emergency || retryDelay <= 0f; }
+            return priority > work.Priority &&
+                (priority == WorkPriority.Emergency || elapsed >= Settings.TaskCommitmentSeconds);
+        }
+
         public bool Available
         {
             get
@@ -72,6 +80,11 @@ namespace GetBackToWork
         {
             if (Available)
             {
+                if (retryDelay > 0f)
+                {
+                    retryDelay = Math.Min(retryDelay, Settings.TaskCommitmentSeconds) - deltaTime;
+                    if (retryDelay <= 0f) { CrewPlanner.Invalidate(); }
+                }
                 if (work != null && objectiveManager.CurrentObjective == this) { elapsed += deltaTime; }
                 if (child?.IsCompleted == true)
                 {
@@ -82,18 +95,24 @@ namespace GetBackToWork
                 if (work != null && (child?.CanBeCompleted == false || elapsed > work.TimeLimit))
                 {
                     CrewPlanner.SkipTemporarily(this, work);
+                    DelayAfterInterruption();
                 }
                 reviewTimer -= deltaTime;
                 if (work != null && reviewTimer <= 0f)
                 {
                     reviewTimer = 0.25f;
-                    if (!WorkStillAllowed()) { CrewPlanner.Finished(this, work); }
+                    if (!WorkStillAllowed())
+                    {
+                        CrewPlanner.Finished(this, work);
+                        DelayAfterInterruption();
+                    }
                 }
                 CrewPlanner.Update();
             }
-            else if (work != null)
+            else
             {
                 Assign(null);
+                retryDelay = 0f;
             }
             base.Update(deltaTime);
         }
@@ -104,11 +123,14 @@ namespace GetBackToWork
             StopChild();
             elapsed = 0;
             reviewTimer = 0;
+            retryDelay = 0f;
             work = next;
             if (character.AIController is HumanAIController ai) { ai.SortTimer = 0f; }
         }
 
         public void Promote(WorkPriority priority) => work = work with { Priority = priority };
+
+        private void DelayAfterInterruption() => retryDelay = Math.Min(2f, Settings.TaskCommitmentSeconds);
 
         public override void OnDeselected()
         {
@@ -172,7 +194,11 @@ namespace GetBackToWork
                 AddSubObjective(child);
                 child.OnSelected();
             }
-            else { CrewPlanner.Finished(this, work); }
+            else
+            {
+                CrewPlanner.SkipTemporarily(this, work);
+                DelayAfterInterruption();
+            }
         }
     }
 }

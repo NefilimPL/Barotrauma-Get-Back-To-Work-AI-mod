@@ -8,6 +8,7 @@ namespace GetBackToWork
     {
         public bool Enabled { get; set; } = true;
         public int ScanSeconds { get; set; } = 1;
+        public int TaskCommitmentSeconds { get; set; } = 8;
         public int MinOxygen { get; set; } = 15;
         public int FloodPercent { get; set; } = 60;
         public int HostileRange { get; set; } = 4500;
@@ -18,7 +19,8 @@ namespace GetBackToWork
         private const int AllRoles = (1 << 6) - 1;
 
         public bool IsValid() =>
-            ScanSeconds is >= 1 and <= 10 && MinOxygen is >= 5 and <= 80 && FloodPercent is >= 25 and <= 95 &&
+            ScanSeconds is >= 1 and <= 10 && TaskCommitmentSeconds is >= 0 and <= 30 &&
+            MinOxygen is >= 5 and <= 80 && FloodPercent is >= 25 and <= 95 &&
             HostileRange is >= 500 and <= 15000 && DisabledRoles != null && DisabledRoles.Count <= 400 &&
             DisabledRoles.All(pair => pair.Key.Length is > 0 and <= 100 && pair.Value is >= 0 and <= AllRoles);
 

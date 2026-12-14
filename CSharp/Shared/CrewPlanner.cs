@@ -177,7 +177,7 @@ namespace GetBackToWork
                 var previous = pick.Crew.Work;
                 Work work = pick.Work;
                 if (scan.Assigned.Contains(pick.Crew) || !pick.Crew.Available || !pick.Crew.Settings.IsAllowed(work.Key.Task, TaskCatalog.Role(pick.Crew.character)) || work.Target is Entity { Removed: true } ||
-                    (previous != null && previous.Priority >= work.Priority) ||
+                    !pick.Crew.CanTakeWork(work.Priority) || cooldowns.ContainsKey((pick.Crew.character, work.Key)) ||
                     (reserved.Contains(work.Reserve) && previous?.Reserve != work.Reserve) ||
                     work.OtherReservations.Any(r => reserved.Contains(r) && previous?.OtherReservations.Contains(r) != true)) { continue; }
                 if (work.StillNeeded?.Invoke() == false) { continue; }
@@ -206,6 +206,7 @@ namespace GetBackToWork
         private static void BuildCandidates(CrewObjective crew, Submarine home, Ship ship, Character[] characters,
             AITarget[] noises, List<Candidate> picks)
         {
+            if (!crew.CanTakeWork(WorkPriority.Emergency)) { return; }
             Character bot = crew.character;
             bool IsOurs(Submarine sub) => sub != null && ship.Subs.Contains(sub);
             var hulls = ship.Hulls;
@@ -219,6 +220,7 @@ namespace GetBackToWork
             bool canGetAir = ship.Air.Any(i => i.ConditionPercentage >= crew.Settings.MinOxygen && IsFree(i));
             bool canGetSuit = canGetAir && ship.Gear.Any(i => i.Condition > 0 && i.HasTag(Tags.HeavyDivingGear) && IsFree(i));
             bool canGetGear = canGetSuit || canGetAir && ship.Gear.Any(i => i.Condition > 0 && IsFree(i));
+            bool canTakeRoutineWork = crew.CanTakeWork(WorkPriority.Routine);
 
             foreach (string key in TaskCatalog.Automatic)
             {
@@ -226,9 +228,10 @@ namespace GetBackToWork
                 string optionName = TaskCatalog.Option(key);
                 var prefab = TaskCatalog.Prefab(key);
                 if (prefab?.IgnoreAtOutpost == true && Level.Loaded?.Type == LevelData.LevelType.Outpost) { continue; }
-                if (crew.Work != null && (crew.Work.Priority == WorkPriority.Emergency || key is "repairsystems" or "repairmechanical" or "repairelectrical" or "cleanupitems" or
+                if (!canTakeRoutineWork && key is "repairsystems" or "repairmechanical" or "repairelectrical" or "cleanupitems" or
                     "deconstructitems" or "loaditems" or "refuelitems" or "pumpwater" or "chargebatteries" or "gardening" or
-                    "reportfire" or "reportbreach" or "reportintruders" or "reportballastflora" or "reportbrokendevices" or "requestfirstaid")) { continue; }
+                    "inspectnoises" or "reportfire" or "reportbreach" or "reportintruders" or "reportballastflora" or
+                    "reportbrokendevices" or "requestfirstaid") { continue; }
                 switch (key)
                 {
                     case "fixleaks":
@@ -514,7 +517,7 @@ namespace GetBackToWork
                            bool ignoreTargetRoom = false, IReadOnlyList<Reservation> otherReservations = null,
                            WorkPriority priority = WorkPriority.Routine, Func<bool> stillNeeded = null)
                 {
-                    if (crew.Work != null && crew.Work.Priority >= priority) { return; }
+                    if (!crew.CanTakeWork(priority)) { return; }
                     ushort id = target is Entity entity ? entity.ID : bot.ID;
                     var workKey = new WorkKey(key, id, variant);
                     if (cooldowns.ContainsKey((bot, workKey))) { return; }
