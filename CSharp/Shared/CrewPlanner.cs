@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using Barotrauma;
 using Barotrauma.Items.Components;
+using Microsoft.Xna.Framework;
 
 namespace GetBackToWork
 {
@@ -18,6 +19,9 @@ namespace GetBackToWork
 
     internal static class CrewPlanner
     {
+        private const float ReactorRefuelThreshold = 5f;
+        private const float MinimumFuelGain = 5f;
+
         private static readonly Stopwatch clock = Stopwatch.StartNew();
         private static GameSession session;
         private static double nextScan;
@@ -228,8 +232,6 @@ namespace GetBackToWork
             var hostiles = characters.Where(enemy => Hostile(bot, enemy)).ToArray();
             var unsafeHulls = hostiles.Where(enemy => enemy.CurrentHull != null).Select(enemy => enemy.CurrentHull).ToHashSet();
             var safety = new WorkSafety(bot, crew.Settings, unsafeHulls);
-            bool AnyHostileOutside() => hostiles.Any(enemy => enemy.CurrentHull == null &&
-                WorkSafety.Distance(enemy.WorldPosition, home.WorldPosition) <= crew.Settings.HostileRange);
             bool IsFree(Item i) => StockIsFree(i, bot);
             bool canGetAir = ship.Air.Any(i => i.ConditionPercentage >= crew.Settings.MinOxygen && IsFree(i));
             bool canGetSuit = canGetAir && ship.Gear.Any(i => i.Condition > 0 && i.HasTag(Tags.HeavyDivingGear) && IsFree(i));
@@ -301,7 +303,7 @@ namespace GetBackToWork
                         }
                         break;
                     case "operateweapons":
-                        if (AnyHostileOutside())
+                        if (prefab != null && HasHostileInSonarRange(bot, home, characters))
                         {
                             foreach (var turret in Nearby(ship.Turrets.Where(i => i.HasAccess(bot))))
                             {
@@ -312,9 +314,8 @@ namespace GetBackToWork
                                     characters.Any(actor => actor != bot && actor.IsAnySelectedItem(station.Item)) ||
                                     HumanAIController.IsItemTargetedBySomeone(station, bot.TeamID, out var other) && other != bot) { continue; }
                                 Offer(station.Item, c => Vanilla(c, prefab, optionName, turret), resource: "station", limit: 120,
-                                    priority: WorkPriority.Important, stillNeeded: () => Character.CharacterList.Any(enemy =>
-                                        Hostile(bot, enemy) && enemy.CurrentHull == null &&
-                                        WorkSafety.Distance(enemy.WorldPosition, home.WorldPosition) <= crew.Settings.HostileRange));
+                                    priority: WorkPriority.Important, stillNeeded: () =>
+                                        HasHostileInSonarRange(bot, station.Item.Submarine, Character.CharacterList));
                             }
                         }
                         break;
@@ -332,37 +333,48 @@ namespace GetBackToWork
                         {
                             var reactor = item.GetComponent<ReactorBase>();
                             var container = item.GetComponent<ItemContainer>();
-                            if (container == null || item.Condition <= 0 ||
-                                characters.Any(actor => actor.IsPlayer && actor.IsAnySelectedItem(item))) { continue; }
+                            if (container == null || !ReactorAvailable()) { continue; }
 
                             float remaining = FuelLeft();
-                            if (remaining <= 5 && (reactor.PowerOn || !reactor.CurrentlyControlledBySignals))
+                            if (remaining <= ReactorRefuelThreshold && AllowsRefueling())
                             {
-                                foreach (var rod in ship.Fuel.Where(i => i.ConditionPercentage > remaining && i.ParentInventory != container.Inventory &&
-                                    i.Container?.GetComponent<ReactorBase>() == null && IsFree(i) &&
-                                    container.ShouldBeContained(i, out _)).OrderBy(i => WorkSafety.Distance(bot.WorldPosition, i.WorldPosition)).Take(4))
+                                foreach (var rod in ship.Fuel.Where(i => CanUseRod(i, remaining))
+                                    .OrderByDescending(i => i.ConditionPercentage > ReactorRefuelThreshold)
+                                    .ThenBy(i => WorkSafety.Distance(bot.WorldPosition, i.WorldPosition)).Take(4))
                                 {
                                     Offer(item, c => new AIObjectiveMoveItem(bot, rod, c.objectiveManager, targetContainer: container)
                                     {
                                         Equip = true,
                                         DropIfFails = false,
                                         RemoveExistingWhenNecessary = true,
-                                        RemoveExistingPredicate = i => i.HasTag(Tags.ReactorFuel) && i.ConditionPercentage <= 5,
+                                        RemoveExistingPredicate = i => i.HasTag(Tags.ReactorFuel) &&
+                                            i.ConditionPercentage <= ReactorRefuelThreshold,
                                         RemoveExistingMax = 1,
                                         StoreRemovedItems = true,
                                         AllowToFindDivingGear = true
                                     }, resource: "station", variant: $"fuel:{rod.ID}", urgency: remaining == 0 ? 50 : 8,
                                         priority: remaining == 0 ? WorkPriority.Emergency : WorkPriority.Important,
                                         otherReservations: new[] { new Reservation("item", rod.ID) },
-                                        stillNeeded: () => reactor.Item.Condition > 0 && FuelLeft() <= 5);
+                                        stillNeeded: () => ReactorAvailable() && AllowsRefueling() && CanUseRod(rod, FuelLeft()));
                                 }
                             }
                             if (remaining > 0 && !reactor.PowerOn && !reactor.CurrentlyControlledBySignals && !reactor.LastUserWasPlayer &&
                                 (!HumanAIController.IsItemTargetedBySomeone(reactor, bot.TeamID, out var operatorBot) || operatorBot == bot))
                             {
                                 Offer(item, c => Vanilla(c, prefab, "powerup", item), resource: "station", variant: "power",
-                                    priority: WorkPriority.Important, stillNeeded: () => !reactor.PowerOn && !reactor.CurrentlyControlledBySignals);
+                                    priority: WorkPriority.Important, stillNeeded: () => ReactorAvailable() &&
+                                        !reactor.PowerOn && !reactor.CurrentlyControlledBySignals && !reactor.LastUserWasPlayer);
                             }
+
+                            bool ReactorAvailable() => !item.Removed && item.Condition > 0 && item.HasAccess(bot) &&
+                                !container.Inventory.Locked &&
+                                !Character.CharacterList.Any(actor => actor.IsPlayer && actor.IsAnySelectedItem(item));
+
+                            bool AllowsRefueling() => reactor.PowerOn || !reactor.CurrentlyControlledBySignals;
+
+                            bool CanUseRod(Item rod, float fuelLeft) => CanRefuelWith(fuelLeft, rod.ConditionPercentage) &&
+                                rod.ParentInventory != container.Inventory && rod.Container?.GetComponent<ReactorBase>() == null &&
+                                IsFree(rod) && container.ShouldBeContained(rod, out _);
 
                             float FuelLeft() => container.Inventory.AllItems.Where(i => i.HasTag(Tags.ReactorFuel))
                                 .Select(i => i.ConditionPercentage).DefaultIfEmpty(0).Max();
@@ -618,6 +630,9 @@ namespace GetBackToWork
             item.ParentInventory == null && StockIsFree(item, bot) &&
             AIObjectiveCleanupItems.IsValidTarget(item, bot, checkInventory: true, allowUnloading: false);
 
+        private static bool CanRefuelWith(float remaining, float spare) =>
+            remaining <= ReactorRefuelThreshold && spare > 0 && (remaining == 0 || spare - remaining >= MinimumFuelGain);
+
         private static bool CanAdjustBattery(PowerContainer battery, Character bot) =>
             battery.Item.Condition > 0f && !battery.OutputDisabled && battery.Item.HasAccess(bot) && !UserAt(battery.Item, bot) &&
             battery.Item.Connections?.Any(connection => connection.Name == "set_rate" && connection.Wires.Count > 0) != true;
@@ -682,6 +697,43 @@ namespace GetBackToWork
             Character.CharacterList.Any(actor => actor != bot && actor.IsAnySelectedItem(item));
 
         private static bool IsWeapon(Item item) => item.Condition > 0 && item.HasTag("weapon".ToIdentifier());
+
+        private static bool HasHostileInSonarRange(Character bot, Submarine home, IEnumerable<Character> characters)
+        {
+            foreach (var sonar in Sonar.SonarList)
+            {
+                if (sonar.Item is not { Removed: false, Condition: > 0, Submarine: Submarine sub, body: null } ||
+                    !WorkSafety.SameShip(home, sub) || !sonar.IsActive || !sonar.HasPower || sonar.Range <= 0 ||
+                    GetSonarCenter(sonar, sub) is not Vector2 center) { continue; }
+
+                float radiusSquared = sonar.Range * sonar.Range;
+                if (characters.Any(enemy => enemy is { Removed: false, CurrentHull: null } && Hostile(bot, enemy) &&
+                    Vector2.DistanceSquared(center, enemy.WorldPosition) <= radiusSquared))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static Vector2? GetSonarCenter(Sonar sonar, Submarine sub)
+        {
+            if (!sonar.UseTransducers) { return sub.WorldPosition; }
+            Vector2 sum = Vector2.Zero;
+            int count = 0;
+            foreach (var transducer in sonar.ConnectedTransducers)
+            {
+                var sensor = transducer.Item;
+                if (sensor.Removed || sensor.Condition <= 0) { continue; }
+                if (!sonar.CenterOnTransducers && sensor.Submarine is Submarine sensorSub)
+                {
+                    return sensorSub.WorldPosition;
+                }
+                sum += sensor.WorldPosition;
+                count++;
+            }
+            return count > 0 ? sum / count : null;
+        }
 
         private static bool Hostile(Character bot, Character target) => target != bot && HumanAIController.IsActive(target) &&
             !target.IsHandcuffed && !HumanAIController.IsFriendly(bot, target);
