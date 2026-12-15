@@ -21,6 +21,7 @@ namespace GetBackToWork
     {
         private const float ReactorRefuelThreshold = 5f;
         private const float MinimumFuelGain = 5f;
+        private const float TurretManningRangeMeters = 200f;
 
         private static readonly Stopwatch clock = Stopwatch.StartNew();
         private static GameSession session;
@@ -303,7 +304,7 @@ namespace GetBackToWork
                         }
                         break;
                     case "operateweapons":
-                        if (prefab != null && HasHostileInSonarRange(bot, home, characters))
+                        if (prefab != null && HasHostileNearSonar(bot, home, characters))
                         {
                             foreach (var turret in Nearby(ship.Turrets.Where(i => i.HasAccess(bot))))
                             {
@@ -315,7 +316,7 @@ namespace GetBackToWork
                                     HumanAIController.IsItemTargetedBySomeone(station, bot.TeamID, out var other) && other != bot) { continue; }
                                 Offer(station.Item, c => Vanilla(c, prefab, optionName, turret), resource: "station", limit: 120,
                                     priority: WorkPriority.Important, stillNeeded: () =>
-                                        HasHostileInSonarRange(bot, station.Item.Submarine, Character.CharacterList));
+                                        HasHostileNearSonar(bot, station.Item.Submarine, Character.CharacterList));
                             }
                         }
                         break;
@@ -698,15 +699,16 @@ namespace GetBackToWork
 
         private static bool IsWeapon(Item item) => item.Condition > 0 && item.HasTag("weapon".ToIdentifier());
 
-        private static bool HasHostileInSonarRange(Character bot, Submarine home, IEnumerable<Character> characters)
+        private static bool HasHostileNearSonar(Character bot, Submarine home, IEnumerable<Character> characters)
         {
+            float radius = TurretManningRangeMeters / Physics.DisplayToRealWorldRatio;
+            float radiusSquared = radius * radius;
             foreach (var sonar in Sonar.SonarList)
             {
                 if (sonar.Item is not { Removed: false, Condition: > 0, Submarine: Submarine sub, body: null } ||
                     !WorkSafety.SameShip(home, sub) || !sonar.IsActive || !sonar.HasPower || sonar.Range <= 0 ||
                     GetSonarCenter(sonar, sub) is not Vector2 center) { continue; }
 
-                float radiusSquared = sonar.Range * sonar.Range;
                 if (characters.Any(enemy => enemy is { Removed: false, CurrentHull: null } && Hostile(bot, enemy) &&
                     Vector2.DistanceSquared(center, enemy.WorldPosition) <= radiusSquared))
                 {
