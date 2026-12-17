@@ -1,6 +1,8 @@
 # Get Back To Work!
 
-Mod załogi dla Barotraumy 1.15.38.1 i LuaCsForBarotrauma 1.0.124.
+Mod załogi dla Barotraumy 1.15.40.0 i LuaCsForBarotrauma 1.0.125.
+
+Wersja 1.0.6 naprawia awarię podczas wyszukiwania wycieków i uszkodzonych urządzeń po aktualizacji gry. W grze wieloosobowej zaktualizuj mod na serwerze i u wszystkich graczy.
 
 ## Instalacja i ustawienia
 
@@ -30,3 +32,13 @@ Dekonstrukcja rezerwuje maszynę na czas transportu. Ogrodnictwo trafia do kolej
 Ratownik może wyposażyć nieprzytomnego w sprawną maskę lub kombinezon z tlenem. Jeśli ratownik ma na sobie maskę i znajdzie odpowiedni kombinezon z tlenem, może założyć go sobie i przekazać maskę rannemu. Ewakuacja kieruje nieprzytomnego do bezpiecznego pomieszczenia, preferując miejsce z medykiem lub odpowiednim lekiem. Droga musi pozwalać na przejście obu postaci.
 
 - [LuaCsForBarotrauma w Warsztacie Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234)
+
+## Kompilacja w Windows
+
+Po aktualizacji gry i LuaCs uruchom w katalogu repozytorium poniższe polecenie w PowerShell 7. Podaj ścieżkę do swojej instalacji gry.
+
+```powershell
+pwsh -File .\Build.ps1 -GameDir 'D:\SteamLibrary\steamapps\common\Barotrauma'
+```
+
+Skrypt kompiluje obie biblioteki i sprawdza ich odwołania do gry przed zapisaniem w folderze moda w repozytorium. Sam test można uruchomić poleceniem `pwsh -File .\tests\Test-GameApi.ps1 -GameDir 'D:\SteamLibrary\steamapps\common\Barotrauma'`.
