@@ -1,15 +1,17 @@
 using System;
 using Barotrauma;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     internal sealed class CrewObjective : AIObjective
     {
         private Work work;
+        private Item cleanupCargo;
         private AIObjective child;
         private bool preparing;
         private float elapsed;
         private float reviewTimer;
+        private float retryDelay;
 
         public CrewObjective(Character character, AIObjectiveManager manager, Order order, float modifier)
             : base(character, manager, modifier)
@@ -32,7 +34,7 @@ namespace SmarterCrew
             if (!crew.Available) { return "paused"; }
             if (manager.CurrentObjective == crew && crew.Work is Work current)
             {
-                return crew.Preparing ? TaskCatalog.Gear : current.Key.Task;
+                return crew.Preparing ? "safety" : current.Key.Task;
             }
             if (manager.CurrentObjective is AIObjectiveCombat combat)
             {
@@ -40,13 +42,25 @@ namespace SmarterCrew
             }
             if (manager.CurrentObjective is AIObjectiveFindSafety) { return "safety"; }
             string task = manager.CurrentObjective?.Identifier.Value;
-            return task != null && System.Array.IndexOf(TaskCatalog.Keys, task) >= 0 ? task : "idle";
+            return task != null && TaskCatalog.IsKnown(task) ? task : "idle";
         }
         public override bool AllowMultipleInstances => true;
         public override bool KeepDivingGearOn => work != null;
+        public override bool ForceRun => CarryingCleanup;
         protected override bool AllowOutsideSubmarine => true;
         protected override bool AllowInFriendlySubs => true;
         public Work Work => work;
+        private bool CarryingCleanup => work?.Key.Task == "cleanupitems" &&
+            work.Target is Item { Removed: false } item && item.IsOwnedBy(character);
+        public Item CleanupCargo => cleanupCargo is { Removed: false } item && item.IsOwnedBy(character) ? item : null;
+
+        public bool CanTakeWork(WorkPriority priority)
+        {
+            if (work == null) { return priority == WorkPriority.Emergency || retryDelay <= 0f; }
+            if (priority == WorkPriority.Routine && CarryingCleanup) { return false; }
+            return priority > work.Priority &&
+                (priority == WorkPriority.Emergency || elapsed >= Settings.TaskCommitmentSeconds);
+        }
 
         public bool Available
         {
@@ -61,7 +75,8 @@ namespace SmarterCrew
                 Order highest = null;
                 foreach (var order in objectiveManager.CurrentOrders)
                 {
-                    if (highest == null || order.ManualPriority > highest.ManualPriority) { highest = order; }
+                    if (Settings.IsAllowed(order.Identifier.Value, TaskCatalog.Role(character)) &&
+                        (highest == null || order.ManualPriority > highest.ManualPriority)) { highest = order; }
                 }
                 return highest?.Objective == this;
             }
@@ -71,8 +86,13 @@ namespace SmarterCrew
         {
             if (Available)
             {
+                if (retryDelay > 0f)
+                {
+                    retryDelay = Math.Min(retryDelay, Settings.TaskCommitmentSeconds) - deltaTime;
+                    if (retryDelay <= 0f) { CrewPlanner.Invalidate(); }
+                }
                 if (work != null && objectiveManager.CurrentObjective == this) { elapsed += deltaTime; }
-                if (child?.IsCompleted == true)
+                if (child?.IsCompleted == true || child is CrewCleanupObjective { Delivered: true })
                 {
                     bool wasPreparing = preparing;
                     StopChild();
@@ -81,18 +101,24 @@ namespace SmarterCrew
                 if (work != null && (child?.CanBeCompleted == false || elapsed > work.TimeLimit))
                 {
                     CrewPlanner.SkipTemporarily(this, work);
+                    DelayAfterInterruption();
                 }
                 reviewTimer -= deltaTime;
                 if (work != null && reviewTimer <= 0f)
                 {
                     reviewTimer = 0.25f;
-                    if (!WorkStillAllowed()) { CrewPlanner.Finished(this, work); }
+                    if (!WorkStillAllowed())
+                    {
+                        CrewPlanner.Finished(this, work);
+                        DelayAfterInterruption();
+                    }
                 }
                 CrewPlanner.Update();
             }
-            else if (work != null)
+            else
             {
                 Assign(null);
+                retryDelay = 0f;
             }
             base.Update(deltaTime);
         }
@@ -100,14 +126,19 @@ namespace SmarterCrew
         public void Assign(Work next)
         {
             if (work == next) { return; }
+            if (CarryingCleanup) { cleanupCargo = (Item)work.Target; }
+            else if (CleanupCargo == null) { cleanupCargo = null; }
             StopChild();
             elapsed = 0;
             reviewTimer = 0;
+            retryDelay = 0f;
             work = next;
             if (character.AIController is HumanAIController ai) { ai.SortTimer = 0f; }
         }
 
         public void Promote(WorkPriority priority) => work = work with { Priority = priority };
+
+        private void DelayAfterInterruption() => retryDelay = Math.Min(2f, Settings.TaskCommitmentSeconds);
 
         public override void OnDeselected()
         {
@@ -137,13 +168,13 @@ namespace SmarterCrew
 
         private bool WorkStillAllowed()
         {
-            if (!TaskCatalog.Rule(Settings, work.Key.Task).Enabled || work.Target is Entity { Removed: true } ||
+            if (!Settings.IsAllowed(work.Key.Task, TaskCatalog.Role(character)) || work.Target is Entity { Removed: true } ||
                 work.StillNeeded?.Invoke() == false) { return false; }
             if (work.Room == null || preparing) { return true; }
             var room = WorkSafety.RoomOf(work.Target);
             var safety = new WorkSafety(character, Settings);
             if (work.NeedsGear && child == null) { return true; }
-            if (work.Key.Task == "operateweapons" && work.Target is Item station && StockPlanner.UserAt(station, character))
+            if (work.Key.Task == "operateweapons" && work.Target is Item station && CrewPlanner.UserAt(station, character))
             {
                 return false;
             }
@@ -167,11 +198,15 @@ namespace SmarterCrew
                 child.AbortCondition = objective => vanillaAbort?.Invoke(objective) == true ||
                     objective.SourceObjective != this || work?.Key != activeWork.Key ||
                     (!preparing && WorkSafety.FireIn(WorkSafety.RoomOf(work.Target)) &&
-                     work.Key.Task != "extinguishfires" && work.Key.Task != "rescue");
+                     work.Key.Task != "extinguishfires");
                 AddSubObjective(child);
                 child.OnSelected();
             }
-            else { CrewPlanner.Finished(this, work); }
+            else
+            {
+                CrewPlanner.SkipTemporarily(this, work);
+                DelayAfterInterruption();
+            }
         }
     }
 }

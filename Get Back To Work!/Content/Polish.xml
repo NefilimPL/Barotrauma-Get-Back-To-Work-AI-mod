@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<infotexts language="Polish" nowhitespace="false" translatedname="Polski">
+  <ordercategorytitle.173>AI</ordercategorytitle.173>
+  <ordercategorydescription.173>Automatyczne zadania załogi</ordercategorydescription.173>
+  <ordername.getbacktowork>Get Back To Work!</ordername.getbacktowork>
+  <orderdialog.getbacktowork>[name], wracaj do pracy!</orderdialog.getbacktowork>
+  <ordername.getbacktowork_equip>Sprzęt oddechowy dla rannego</ordername.getbacktowork_equip>
+  <ordername.getbacktowork_evacuate>Ewakuacja rannego</ordername.getbacktowork_evacuate>
+</infotexts>

@@ -5,7 +5,7 @@ using Barotrauma;
 using Barotrauma.Networking;
 using Microsoft.Xna.Framework;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     public sealed partial class CrewPlugin
     {
@@ -29,7 +29,7 @@ namespace SmarterCrew
                 {
                     ushort id = message.ReadUInt16();
                     string key = message.ReadString();
-                    if (key is "idle" or "paused" or "retreat" or "safety" || Array.IndexOf(TaskCatalog.Keys, key) >= 0)
+                    if (key is "idle" or "paused" or "retreat" or "safety" || TaskCatalog.IsKnown(key))
                     {
                         incoming[id] = key;
                     }
@@ -102,13 +102,13 @@ namespace SmarterCrew
                     "repairsystems" => L("Naprawia", "Repairing"),
                     "cleanupitems" => L("Sprząta", "Cleaning up"),
                     "pumpwater" => L("Odpompowuje wodę", "Pumping water"),
-                    TaskCatalog.Patrol => L("Patroluje", "Patrolling"),
-                    TaskCatalog.Gear => L("Szuka sprzętu", "Getting gear"),
+                    TaskCatalog.Gear => L("Zakłada sprzęt rannemu", "Equipping a patient"),
+                    TaskCatalog.Evacuate => L("Przenosi rannego", "Evacuating a patient"),
                     _ => TaskName(key)
                 };
                 SetStatusLine(line, description);
-                string details = Array.IndexOf(TaskCatalog.Keys, key) >= 0 ? TaskName(key) : description;
-                icon.ToolTip = L("Praca automatyczna", "Automatic duties") + "\n" + details;
+                string details = TaskCatalog.IsKnown(key) ? TaskName(key) : description;
+                icon.ToolTip = "Get Back To Work!" + "\n" + details;
             }
         }
 

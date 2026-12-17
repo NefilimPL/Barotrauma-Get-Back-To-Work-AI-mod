@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<ModConfig>
-  <Assembly File="%ModDir%/Assemblies/SmarterCrew.Client.dll" Target="Client" />
-  <Assembly File="%ModDir%/Assemblies/SmarterCrew.Server.dll" Target="Server" />
-</ModConfig>

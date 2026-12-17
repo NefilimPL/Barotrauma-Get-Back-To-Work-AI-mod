@@ -10,17 +10,19 @@ using Barotrauma.Networking;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     public sealed partial class CrewPlugin
     {
-        private const int ModCategory = 172;
+        private const int ModCategory = 173;
+        private const float DutyWidth = 0.36f;
+        private const float RoleWidth = 0.103f;
+        private const float ColumnSpacing = 0.003f;
         private static GUIFrame panel;
         private static GUITextBlock status;
         private static GameClient requestingClient;
         private static double responseDeadline;
         private static int settingsPage;
-        private static string bonusTask = TaskCatalog.Keys[0];
         private static CrewSettings editing;
         private static int editingRevision;
 
@@ -166,37 +168,22 @@ namespace SmarterCrew
             }
         }
 
-        private static string TaskName(string key) => key switch
+        private static string TaskName(string key)
         {
-            "rescue" => L("Pomoc rannym", "Treat patients"),
-            "extinguishfires" => L("Gaszenie pożarów", "Put out fires"),
-            "operatereactor" => L("Zasilanie reaktora", "Keep reactor fuelled"),
-            "fightintruders" => L("Obrona przed intruzami", "Defend against intruders"),
-            "fixleaks" => L("Uszczelnianie kadłuba", "Seal hull breaches"),
-            "findweapon" => L("Uzbrojenie i amunicja", "Weapons and ammunition"),
-            "operateweapons" => L("Obsługa działek", "Man the turrets"),
-            "pumpwater" => L("Odpompowywanie wody", "Pump out water"),
-            "repairsystems" => L("Naprawa urządzeń", "Repair equipment"),
-            "return" => L("Powrót na okręt", "Return to the submarine"),
-            "loaditems" => L("Uzupełnianie amunicji i wyposażenia", "Load ammunition and supplies"),
-            "refuelitems" => L("Uzupełnianie paliwa w urządzeniach", "Refuel equipment"),
-            "chargebatteries" => L("Ładowanie akumulatorów", "Charge batteries"),
-            "gardening" => L("Pielęgnacja roślin", "Tend plants"),
-            "steer" => L("Sterowanie okrętem", "Pilot the submarine"),
-            "cleanupitems" => L("Sprzątanie i odzysk z ciał", "Clean up and recover items from bodies"),
-            "deconstructitems" => L("Recykling oznaczonych przedmiotów", "Recycle marked items"),
-            TaskCatalog.Patrol => L("Patrol okrętu", "Patrol the submarine"),
-            TaskCatalog.Gear => L("Przygotowanie sprzętu oddechowego", "Prepare diving gear"),
-            TaskCatalog.Oxygen => L("Napełnianie butli z tlenem", "Refill oxygen tanks"),
-            TaskCatalog.Fabricate => L("Produkcja zapasów", "Fabricate supplies"),
-            TaskCatalog.Recycle => L("Recykling nadwyżek", "Recycle surplus items"),
-            _ => TaskCatalog.Prefab(key)?.Name.Value ?? key
-        };
+            if (key == TaskCatalog.Gear) { return L("Sprzęt oddechowy dla rannego", "Breathing gear for a patient"); }
+            if (key == TaskCatalog.Evacuate) { return L("Ewakuacja rannego", "Patient evacuation"); }
+            if (key == "cleanupitems") { return L("Sprzątaj przedmioty", "Clean up items"); }
+            var prefab = TaskCatalog.Prefab(key);
+            string name = prefab?.Name.Value;
+            if (!string.IsNullOrWhiteSpace(name)) { return name; }
+            name = prefab?.ContextualName.Value;
+            return string.IsNullOrWhiteSpace(name) ? key : name;
+        }
 
         private static string RoleName(string role) => role switch
         {
             "captain" => L("Kapitan", "Captain"),
-            "securityofficer" => L("Ochrona", "Security"),
+            "securityofficer" => L("Ochroniarz", "Security"),
             "medicaldoctor" => L("Medyk", "Medic"),
             "mechanic" => L("Mechanik", "Mechanic"),
             "engineer" => L("Inżynier", "Engineer"),
@@ -212,11 +199,22 @@ namespace SmarterCrew
             { RelativeSpacing = 0.012f, Stretch = true };
             var tabs = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.075f), area.RectTransform,
                 minSize: new Point(0, GUI.IntScale(28))), isHorizontal: true) { RelativeSpacing = 0.018f };
-            var list = new GUIListBox(new RectTransform(new Vector2(1f, 0.74f), area.RectTransform))
-            { CurrentSelectMode = GUIListBox.SelectMode.None };
+            var headerSlot = settingsPage == 0
+                ? new GUIFrame(new RectTransform(new Vector2(1f, 0.075f), area.RectTransform,
+                    minSize: new Point(0, GUI.IntScale(34))), null) { CanBeFocused = false }
+                : null;
+            var header = headerSlot == null ? null :
+                new GUILayoutGroup(new RectTransform(Vector2.One, headerSlot.RectTransform, Anchor.CenterLeft),
+                    isHorizontal: true) { RelativeSpacing = ColumnSpacing };
+            var list = new GUIListBox(new RectTransform(new Vector2(1f, settingsPage == 0 ? 0.65f : 0.74f), area.RectTransform))
+            {
+                CurrentSelectMode = GUIListBox.SelectMode.None,
+                KeepSpaceForScrollBar = true,
+                Padding = new Vector4(GUI.IntScale(7), 0, GUI.IntScale(4), 0)
+            };
             var footer = new GUILayoutGroup(new RectTransform(new Vector2(1f, 0.08f), area.RectTransform,
                 minSize: new Point(0, GUI.IntScale(30))), isHorizontal: true) { RelativeSpacing = 0.016f };
-            var save = new GUIButton(new RectTransform(new Vector2(0.37f, 1f), footer.RectTransform), L("Zapisz AI", "Save AI settings"));
+            var save = new GUIButton(new RectTransform(new Vector2(0.37f, 1f), footer.RectTransform), L("Zapisz", "Save"));
             status = new GUITextBlock(new RectTransform(new Vector2(0.61f, 1f), footer.RectTransform), response switch
             {
                 1 => L("Zapisano.", "Settings saved."),
@@ -225,11 +223,11 @@ namespace SmarterCrew
                 _ => ""
             }, font: GUIStyle.SmallFont, wrap: true);
             var readers = new List<Func<bool>>();
-            string[] pages = { L("Zadania", "Duties"), L("Premie ról", "Role bonuses"), L("Zaawansowane", "Advanced") };
+            string[] pages = { L("Rozkazy załogi", "Crew orders"), L("Opcje", "Options") };
             for (int i = 0; i < pages.Length; i++)
             {
                 int page = i;
-                var tab = new GUIButton(new RectTransform(new Vector2(0.32f, 1f), tabs.RectTransform), pages[i], style: "GUIButtonSmall");
+                var tab = new GUIButton(new RectTransform(new Vector2(0.48f, 1f), tabs.RectTransform), pages[i], style: "GUIButtonSmall");
                 tab.Enabled = i != settingsPage;
                 tab.OnClicked = (_, _) =>
                 {
@@ -243,63 +241,30 @@ namespace SmarterCrew
             switch (settingsPage)
             {
                 case 0:
-                    Toggle(Row(), L("Włącz automatyzację załogi", "Enable crew automation"), draft.Enabled, value => draft.Enabled = value);
-                    Note(L("Priorytet 1 jest najwyższy. Awarie mogą przerwać zwykłą pracę.",
-                        "Priority 1 is highest. Emergencies can interrupt routine work."));
-                    var heading = Row();
-                    Label(heading, L("Zadanie", "Duty"), 0.66f);
-                    Label(heading, L("Priorytet", "Priority"), 0.17f);
-                    Label(heading, L("Aktywne", "Enabled"), 0.15f);
-                    foreach (string key in TaskCatalog.Keys)
+                    AddRoleHeader(header, L("Rozkaz", "Order"));
+                    list.Content.RectTransform.SizeChanged += AlignHeader;
+                    headerSlot.RectTransform.SizeChanged += AlignHeader;
+                    list.UpdateDimensions();
+                    AlignHeader();
+                    foreach (var order in TaskCatalog.CrewOrders
+                        .Select(prefab => (Prefab: prefab, Name: TaskName(prefab.Identifier.Value)))
+                        .OrderBy(order => order.Name, StringComparer.CurrentCultureIgnoreCase))
                     {
-                        var rule = EditRule(key);
-                        var row = Row();
-                        Label(row, TaskName(key), 0.66f);
-                        NumberField(row, rule.Priority, 1, 100, value => rule.Priority = value, 0.15f);
-                        Toggle(row, "", rule.Enabled, value => rule.Enabled = value, 0.14f);
-                    }
-                    break;
-                case 1:
-                    Note(L("Premia zwiększa szansę przydziału danej roli. Dostępny bot może przejąć pracę.",
-                        "Bonuses favour a role when assigning work. Other available bots can still take it."));
-                    var picker = new GUIDropDown(new RectTransform(new Vector2(0.94f, 0f), list.Content.RectTransform,
-                        minSize: new Point(0, GUI.IntScale(34))), elementCount: 6);
-                    foreach (string key in TaskCatalog.Keys) { picker.AddItem(TaskName(key), key); }
-                    picker.SelectItem(bonusTask);
-                    picker.OnSelected = (_, item) =>
-                    {
-                        if (item is not string key || responseDeadline > 0 || !ReadFields()) { return false; }
-                        bonusTask = key;
-                        Render(draft, revision, 0);
-                        return true;
-                    };
-                    var selectedRule = EditRule(bonusTask);
-                    CrewSettings.TryReadAssignments(selectedRule.RoleBonuses, -100, 100, out var bonuses);
-                    foreach (string role in TaskCatalog.Roles)
-                    {
-                        Number(RoleName(role), selectedRule.Bonus(role), -100, 100, value =>
-                        {
-                            if (value == 0) { bonuses.Remove(role); }
-                            else { bonuses[role] = value; }
-                            selectedRule.RoleBonuses = string.Join(",", bonuses.Select(pair => $"{pair.Key}={pair.Value}"));
-                        });
+                        AddDutyRow(order.Prefab.Identifier.Value, order.Name, order.Prefab);
                     }
                     break;
                 default:
-                    Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, 1, 20, n => draft.ScanSeconds = n);
-                    Number(L("Premia za bliskość", "Proximity bonus"), draft.ProximityBonus, 0, 100, n => draft.ProximityBonus = n);
-                    Number(L("Kara za brak sprzętu", "Missing equipment penalty"), draft.GearPenalty, 0, 150, n => draft.GearPenalty = n);
-                    Number(L("Kara za zagrożenie", "Hazard penalty"), draft.DangerPenalty, 0, 150, n => draft.DangerPenalty = n);
+                    Toggle(Row(), L("Włącz automatyzację załogi", "Enable crew automation"), draft.Enabled, value => draft.Enabled = value);
+                    Toggle(Row(), L("Zakładaj rannym sprzęt oddechowy", "Equip patients with breathing gear"), draft.EquipPatients, n => draft.EquipPatients = n);
+                    Toggle(Row(), L("Przenoś nieprzytomnych w bezpieczne miejsce", "Evacuate unconscious patients"), draft.EvacuatePatients, n => draft.EvacuatePatients = n);
+                    AddRoleHeader(Row(), L("Pomoc rannym", "Patient assistance"));
+                    AddDutyRow(TaskCatalog.Gear, TaskName(TaskCatalog.Gear), TaskCatalog.Prefab(TaskCatalog.Gear));
+                    AddDutyRow(TaskCatalog.Evacuate, TaskName(TaskCatalog.Evacuate), TaskCatalog.Prefab(TaskCatalog.Evacuate));
+                    Number(L("Odstęp między przydziałami (s)", "Time between assignments (s)"), draft.ScanSeconds, 1, 10, n => draft.ScanSeconds = n);
+                    Number(L("Ochrona rozpoczętego zadania (s)", "Protect active duties (s)"), draft.TaskCommitmentSeconds, 0, 30,
+                        n => draft.TaskCommitmentSeconds = n);
                     Number(L("Minimalny tlen (%)", "Minimum oxygen (%)"), draft.MinOxygen, 5, 80, n => draft.MinOxygen = n);
                     Number(L("Próg zalania (%)", "Flood threshold (%)"), draft.FloodPercent, 25, 95, n => draft.FloodPercent = n);
-                    Number(L("Zasięg wykrywania wrogów poza okrętem", "External hostile detection range"), draft.HostileRange, 500, 15000, n => draft.HostileRange = n);
-                    Number(L("Odstęp między ulepszeniami (s)", "Time between upgrades (s)"), draft.UpgradeSeconds, 30, 3600, n => draft.UpgradeSeconds = n);
-                    Toggle(Row(), L("Zakładaj rannym sprzęt oddechowy", "Equip patients with breathing gear"), draft.EquipPatients, n => draft.EquipPatients = n);
-                    Toggle(Row(), L("Odzyskuj też nadwyżki tej samej jakości", "Recycle excess items of equal quality"), draft.RecycleUnneededStock,
-                        n => draft.RecycleUnneededStock = n);
-                    Text(L("Docelowe zapasy (id=ilość)", "Stock targets (id=count)"), draft.StockTargets, n => draft.StockTargets = n);
-                    Text(L("Przedmioty do ulepszania (id)", "Items eligible for upgrades (id)"), draft.UpgradeItems, n => draft.UpgradeItems = n);
-                    Text(L("Przedmioty do recyklingu (id)", "Items eligible for recycling (id)"), draft.RecycleItems, n => draft.RecycleItems = n);
                     break;
             }
 
@@ -341,16 +306,56 @@ namespace SmarterCrew
                 return false;
             }
 
-            TaskRule EditRule(string key)
+            GUILayoutGroup Row(int height = 33) => new GUILayoutGroup(new RectTransform(new Vector2(1f, 0), list.Content.RectTransform,
+                minSize: new Point(0, GUI.IntScale(height))), isHorizontal: true) { RelativeSpacing = ColumnSpacing };
+
+            void AlignHeader()
             {
-                if (!draft.Tasks.TryGetValue(key, out var rule)) { draft.Tasks[key] = rule = TaskCatalog.Default(key); }
-                return rule;
+                header.RectTransform.Resize(new Point(list.Content.RectTransform.NonScaledSize.X,
+                    headerSlot.RectTransform.NonScaledSize.Y));
+                header.RectTransform.AbsoluteOffset = new Point((int)list.Padding.X, 0);
             }
 
-            GUILayoutGroup Row(int height = 33) => new GUILayoutGroup(new RectTransform(new Vector2(1f, 0), list.Content.RectTransform,
-                minSize: new Point(0, GUI.IntScale(height))), isHorizontal: true) { RelativeSpacing = 0.008f };
+            void AddDutyRow(string key, string name, OrderPrefab prefab)
+            {
+                var row = Row(40);
+                var duty = new GUILayoutGroup(new RectTransform(new Vector2(DutyWidth, 1f), row.RectTransform),
+                    isHorizontal: true) { ChildAnchor = Anchor.CenterLeft, RelativeSpacing = 0.027f };
+                var sprite = prefab?.SymbolSprite;
+                if (sprite != null)
+                {
+                    new GUIImage(new RectTransform(new Vector2(0.14f, 0.64f), duty.RectTransform), sprite, scaleToFit: true)
+                    { CanBeFocused = false, Color = prefab.Color };
+                }
+                var label = Label(duty, name, sprite == null ? 0.98f : 0.81f);
+                label.Padding = Vector4.Zero;
+                label.AutoScaleVertical = true;
+                label.ToolTip = name;
 
-            void Note(string label) => Label(Row(42), label, 0.97f);
+                for (int index = 0; index < TaskCatalog.Roles.Length; index++)
+                {
+                    int roleIndex = index;
+                    string role = TaskCatalog.Roles[index];
+                    var cell = new GUIFrame(new RectTransform(new Vector2(RoleWidth, 1f), row.RectTransform), null)
+                    { CanBeFocused = false };
+                    var tick = new GUITickBox(new RectTransform(new Vector2(0.65f), cell.RectTransform, Anchor.Center,
+                        scaleBasis: ScaleBasis.BothHeight), "")
+                    {
+                        Selected = draft.IsRoleAllowed(key, role),
+                        ToolTip = $"{name} · {RoleName(role)}"
+                    };
+                    tick.OnSelected = value =>
+                    {
+                        if (!CanEdit() || responseDeadline > 0)
+                        {
+                            value.SetSelected(draft.IsRoleAllowed(key, role), callOnSelected: false);
+                            return false;
+                        }
+                        draft.SetAllowed(key, roleIndex, value.Selected);
+                        return true;
+                    };
+                }
+            }
 
             void Number(string label, int value, int min, int max, Action<int> set)
             {
@@ -371,11 +376,21 @@ namespace SmarterCrew
                 });
             }
 
-            void Text(string label, string value, Action<string> set)
+        }
+
+        private static void AddRoleHeader(GUILayoutGroup header, string title)
+        {
+            Label(header, title, DutyWidth);
+            foreach (string role in TaskCatalog.Roles)
             {
-                Label(Row(), label, 0.97f);
-                var field = Input(Row(), value, 0.97f);
-                readers.Add(() => { set(field.Text.Trim()); return true; });
+                string name = RoleName(role);
+                new GUITextBlock(new RectTransform(new Vector2(RoleWidth, 1f), header.RectTransform), name,
+                    font: GUIStyle.SmallFont, textAlignment: Alignment.Center)
+                {
+                    Padding = Vector4.Zero,
+                    AutoScaleHorizontal = true,
+                    ToolTip = name
+                };
             }
         }
 

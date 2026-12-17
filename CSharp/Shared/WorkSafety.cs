@@ -5,20 +5,22 @@ using Barotrauma;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
-namespace SmarterCrew
+namespace GetBackToWork
 {
     internal sealed class WorkSafety
     {
         private readonly Character bot;
         private readonly HumanAIController ai;
         private readonly CrewSettings settings;
+        private readonly HashSet<Hull> hostileRooms;
         private readonly Dictionary<Hull, (bool reachable, bool air, bool suit, double distance)> paths = new();
 
-        public WorkSafety(Character bot, CrewSettings settings)
+        public WorkSafety(Character bot, CrewSettings settings, HashSet<Hull> hostileRooms = null)
         {
             this.bot = bot;
             ai = (HumanAIController)bot.AIController;
             this.settings = settings;
+            this.hostileRooms = hostileRooms;
         }
 
         public static bool SameShip(Submarine a, Submarine b) =>
@@ -72,12 +74,26 @@ namespace SmarterCrew
         public static bool HasAir(Item item, int min) =>
             item.OwnInventory?.AllItems.Any(tank => tank.HasTag(Tags.OxygenSource) && tank.ConditionPercentage >= min) == true;
 
-        public bool RoomSafe(Hull room) => room != null && !FireIn(room) && !NeedsAir(room, out _);
+        public bool RoomSafe(Hull room) => room != null && !FireIn(room) && !InDanger(room) && !NeedsAir(room, out _);
+
+        private bool InDanger(Hull room) => hostileRooms?.Contains(room) ??
+            ai.VisibleHulls.Contains(room) && Character.CharacterList.Any(enemy => enemy.CurrentHull == room &&
+                HumanAIController.IsActive(enemy) && !enemy.IsHandcuffed && !HumanAIController.IsFriendly(bot, enemy));
+
+        private bool AllowsHazard(Hull room, string task)
+        {
+            if (task.StartsWith("report", StringComparison.Ordinal) || task == "requestfirstaid")
+            {
+                return room == bot.CurrentHull;
+            }
+            return (!FireIn(room) || task == "extinguishfires") &&
+                (!InDanger(room) || task is "fightintruders" or "assaultenemy");
+        }
 
         public bool CanWorkAt(Hull room, string task)
         {
             if (room == null) { return task == "return" || task == "exploreoutside" || task == "assaultenemy"; }
-            if (FireIn(room) && task != "extinguishfires" && task != "rescue") { return false; }
+            if (!AllowsHazard(room, task)) { return false; }
             if (task == "operateweapons" && !RoomSafe(room)) { return false; }
             return !NeedsAir(room, out bool suit) || HasGear(suit);
         }
@@ -90,12 +106,12 @@ namespace SmarterCrew
             if (room == null)
             {
                 return task == "return" || task == "exploreoutside" || task == "assaultenemy"
-                    ? (true, false, false, distance, settings.DangerPenalty)
+                    ? (true, false, false, distance, 18)
                     : default;
             }
 
             bool fire = FireIn(room);
-            if ((fire && task != "extinguishfires" && task != "rescue") ||
+            if (!AllowsHazard(room, task) ||
                 (task == "operateweapons" && !RoomSafe(room))) { return default; }
             bool air = NeedsAir(room, out bool suit);
             if (findRoute && bot.CurrentHull != null && room != bot.CurrentHull)
@@ -110,17 +126,34 @@ namespace SmarterCrew
                 air |= route.air;
                 suit |= route.suit;
             }
-            return (true, air && !HasGear(suit), suit, distance, fire ? settings.DangerPenalty : 0);
+            return (true, air && !HasGear(suit), suit, distance, fire ? 18 : 0);
         }
 
-        private (bool reachable, bool air, bool suit, double distance) FindRoute(Hull destination)
+        public bool IsDragRouteRoom(Hull room, Character patient)
+        {
+            if (room == null) { return false; }
+            if (room == bot.CurrentHull) { return CanWorkAt(room, TaskCatalog.Evacuate); }
+            return !FireIn(room) && !InDanger(room) && (!NeedsAir(room, out bool suit) ||
+                HasGear(suit) && (patient == null || CrewRescue.HasProtection(patient, suit, settings.MinOxygen)));
+        }
+
+        public bool CanDragTo(Hull destination, Character patient)
+        {
+            if (destination == bot.CurrentHull) { return RoomSafe(destination); }
+            return RoomSafe(destination) && FindRoute(destination, patient).reachable;
+        }
+
+        private (bool reachable, bool air, bool suit, double distance) FindRoute(Hull destination, Character patient = null)
         {
             var path = ai.PathSteering?.PathFinder?.FindPath(bot.SimPosition,
                 Submarine.GetRelativeSimPosition(bot, destination), bot.Submarine,
                 startNodeFilter: n => n.Waypoint.CurrentHull == bot.CurrentHull,
                 endNodeFilter: n => n.Waypoint.CurrentHull == destination,
                 nodeFilter: n => n.Waypoint.CurrentHull != null &&
-                    (n.Waypoint.CurrentHull == destination || n.Waypoint.CurrentHull == bot.CurrentHull || !FireIn(n.Waypoint.CurrentHull)),
+                    (patient == null
+                        ? n.Waypoint.CurrentHull == destination || n.Waypoint.CurrentHull == bot.CurrentHull ||
+                          !FireIn(n.Waypoint.CurrentHull) && !InDanger(n.Waypoint.CurrentHull)
+                        : IsDragRouteRoom(n.Waypoint.CurrentHull, patient)),
                 startHull: bot.CurrentHull);
             if (path == null || path.Unreachable) { return default; }
             Vector2 previous = bot.WorldPosition;
